@@ -301,13 +301,15 @@ create or replace function public._att_on_leave(p_staff uuid, d date) returns bo
 language sql stable security definer set search_path = public
 as $$ select exists (select 1 from att_leave where staff_id = p_staff and status = 'disetujui' and d between start_date and end_date) $$;
 
--- The last scan that counts (not voided, not older than att_stale_hours) before p_at.
+-- The last scan that counts (not voided, not older than att_stale_hours, the same day) before p_at.
 create or replace function public._att_last(p_staff uuid, p_at timestamptz) returns att_events
 language sql stable security definer set search_path = public
 as $$
   select e.* from att_events e
   where e.staff_id = p_staff and e.voided_at is null and e.at <= p_at
     and e.at > p_at - make_interval(hours => (select att_stale_hours from settings where id = 1))
+    -- Same day only (Glenn, 30 Nov 2026): a scan left open yesterday closed at 23:59 (pulang_otomatis).
+    and public._local(e.at)::date = public._local(p_at)::date
   order by e.at desc, e.id desc limit 1
 $$;
 
@@ -338,13 +340,23 @@ as $$ select date '2026-11-15' $$;
 -- missing scan is already missing or simply has not happened yet.
 -- flags: terlambat, tidak_hadir, tidak_scan_pulang, tidak_scan_kembali, istirahat_lebih,
 --        pulang_awal, pulang_lewat (10 to 59 minutes after the end), lembur, di_luar_jadwal,
---        sedang_bekerja, sedang_istirahat, hadir_sebelum_pos (scheduled day before the POS start).
+--        sedang_bekerja, sedang_istirahat, hadir_sebelum_pos (scheduled day before the POS start),
+--        pulang_otomatis (no Pulang scan by 23:59: closed at the shift's end, see below).
+-- Rounding to the shift (Glenn, 30 Nov 2026), for one session in a scheduled block: Masuk before
+-- the start or within att_late_minutes after it counts from the start; Pulang from the end until
+-- att_overtime_after minutes after it counts to the end; a scanned break up to its limit (+5)
+-- counts as the full break. So an on-time day is exactly the quota. A late Masuk, an early Pulang
+-- or a longer break use the real time (less than the quota); staying att_overtime_after or more
+-- past the end uses the real time (more than the quota, and lembur). Breaks are not otherwise
+-- changed: no break scanned deducts nothing. worked_min is the rounded time; masuk, break_min and
+-- the late / early / overtime minutes stay the real ones.
 create or replace function public._att_day(p_staff uuid, d date, p_now timestamptz)
 returns table (work_date date, kind text, block_start time, block_end time, shift text, masuk timestamptz, pulang timestamptz,
   worked_min int, break_min int, break_limit int, late_min int, early_min int, overtime_min int, flags text[])
 language plpgsql stable security definer set search_path = public
 as $$
 declare st settings := public._cfg(); r record; f text[];
+  auto boolean; out_at timestamptz; cin timestamptz; cout timestamptz; cb int;
 begin
   if public._att_on_leave(p_staff, d) then
     work_date := d; kind := 'izin'; worked_min := 0; break_min := 0; late_min := 0; early_min := 0; overtime_min := 0; flags := '{}';
@@ -368,6 +380,7 @@ begin
         min(l.at) filter (where l.action = 'pulang') as s_out,
         coalesce(sum(extract(epoch from (l.lt - l.at)) / 60) filter (where l.action = 'istirahat' and l.la in ('kembali', 'pulang')), 0)::int as brk,
         bool_or(l.action = 'istirahat' and l.la is null) as on_break,
+        max(l.at) filter (where l.action = 'istirahat' and l.la is null) as brk_open,
         bool_or(l.action = 'istirahat' and l.la = 'pulang') as no_back
       from l where coalesce(l.outs_before, 0) = 0 group by l.grp
     ),
@@ -390,12 +403,13 @@ begin
       min(m.s_in) as s_in, (array_agg(m.s_out order by m.s_in desc))[1] as s_out,
       count(m.grp) as n, bool_or(m.s_out is null and not m.on_break) as open_work,
       bool_or(m.on_break) as on_break, bool_or(m.no_back) as no_back, coalesce(sum(m.brk), 0)::int as brk,
-      coalesce(sum(extract(epoch from (m.s_out - m.s_in)) / 60 - m.brk) filter (where m.s_out is not null), 0)::int as worked
+      coalesce(sum(extract(epoch from (m.s_out - m.s_in)) / 60 - m.brk) filter (where m.s_out is not null), 0)::int as worked,
+      max(m.brk_open) as brk_open
     from b left join m on m.bi = b.bi
     group by b.bi, b.start_time, b.end_time, b.shift, b.break_minutes, b.bs, b.be
     union all
     select null, null, null, null, 60, null, null, m.s_in, m.s_out, 1, m.s_out is null and not m.on_break, m.on_break, m.no_back, m.brk,
-      coalesce((extract(epoch from (m.s_out - m.s_in)) / 60 - m.brk)::int, 0)
+      coalesce((extract(epoch from (m.s_out - m.s_in)) / 60 - m.brk)::int, 0), m.brk_open
     from m where m.bi is null
     order by 8 nulls last
   loop
@@ -417,7 +431,17 @@ begin
       if r.bs is not null and r.s_in > r.bs + make_interval(mins => st.att_late_minutes) then
         late_min := floor(extract(epoch from (r.s_in - r.bs)) / 60)::int; f := f || 'terlambat'::text;
       end if;
-      if r.on_break then
+      -- Pulang otomatis (Glenn, 30 Nov 2026): a scheduled session still open when the day is over
+      -- (after 23:59) closes at the shift's end, and an open break runs until then.
+      auto := r.bi is not null and r.n = 1 and (r.open_work or r.on_break) and d < public._local(p_now)::date;
+      if auto then
+        out_at := greatest(r.be, r.s_in);
+        pulang := out_at;
+        if r.on_break and r.brk_open is not null then
+          break_min := r.brk + greatest(floor(extract(epoch from (out_at - r.brk_open)) / 60)::int, 0);
+        end if;
+        f := f || 'pulang_otomatis'::text;
+      elsif r.on_break then
         f := f || case when p_now - r.s_in > make_interval(hours => st.att_stale_hours) or d < public._local(p_now)::date
                     then 'tidak_scan_kembali' else 'sedang_istirahat' end;
       elsif r.open_work then
@@ -427,7 +451,7 @@ begin
       end if;
       if r.no_back then f := f || 'tidak_scan_kembali'::text; end if;
       -- Break QR (Glenn, 12 Nov 2026): 1 hour, late only after 5 minutes over.
-      if r.brk > r.break_minutes + 5 then f := f || 'istirahat_lebih'::text; end if;
+      if break_min > r.break_minutes + 5 then f := f || 'istirahat_lebih'::text; end if;
       if r.be is not null and r.s_out is not null and not r.open_work and not r.on_break then
         if r.s_out < r.be then
           early_min := floor(extract(epoch from (r.be - r.s_out)) / 60)::int;
@@ -437,6 +461,13 @@ begin
         elsif r.s_out > r.be + make_interval(mins => st.att_out_minutes) then
           f := f || 'pulang_lewat'::text;
         end if;
+      end if;
+      -- Rounding to the shift (see the note above the function).
+      if r.bi is not null and r.n = 1 and pulang is not null then
+        cin := case when r.s_in <= r.bs + make_interval(mins => st.att_late_minutes) then r.bs else r.s_in end;
+        cout := case when pulang >= r.be and pulang < r.be + make_interval(mins => st.att_overtime_after) then r.be else pulang end;
+        cb := case when break_min > 0 and break_min <= r.break_minutes + 5 then r.break_minutes else break_min end;
+        worked_min := greatest(floor(extract(epoch from (cout - cin)) / 60)::int - cb, 0);
       end if;
     end if;
     flags := f;
@@ -1305,6 +1336,8 @@ begin
   select json_build_object('month', to_char(m0, 'YYYY-MM'), 'from', m0, 'to', m1, 'days_in_range', m1 - m0 + 1, 'people', coalesce((
     select json_agg(x order by x.full_name) from (
       select p.id, public._first_name(p.full_name) as name, p.full_name, p.whatsapp, p.role,
+        -- Jenis gaji only (no amounts), so the staff copy of the export can fill OFF LEMBUR right.
+        coalesce((select a.pay_basis from att_pay a where a.staff_id = p.id), 'bulanan') as pay_basis,
         b.bank_name, b.bank_account, b.bank_holder,
         (select count(distinct d.work_date) from dd d where d.sid = p.id and d.masuk is not null) as days_worked,
         (select coalesce(sum(d.worked_min), 0) from dd d where d.sid = p.id) as worked_min,
@@ -1322,7 +1355,7 @@ begin
         (select coalesce(sum(o.minutes), 0) from att_overtime o where o.staff_id = p.id and o.status = 'disetujui' and o.work_date between m0 and m1) as overtime_approved_min,
         (select count(*) from generate_series(m0, m1, interval '1 day') g where public._att_on_leave(p.id, g::date)) as leave_days,
         (select count(*) from dd d where d.sid = p.id and 'tidak_hadir' = any (d.flags)) as absent_count,
-        (select count(*) from dd d where d.sid = p.id and (d.flags && array['tidak_scan_pulang', 'tidak_scan_kembali'])) as missing_scans,
+        (select count(*) from dd d where d.sid = p.id and (d.flags && array['tidak_scan_pulang', 'tidak_scan_kembali', 'pulang_otomatis'])) as missing_scans,
         (select coalesce(json_agg(json_build_object('date', d.work_date, 'kind', d.kind, 'start', to_char(d.block_start, 'HH24:MI'),
             'end', to_char(d.block_end, 'HH24:MI'), 'shift', d.shift, 'masuk', d.masuk, 'pulang', d.pulang, 'worked_min', d.worked_min,
             'break_min', d.break_min, 'late_min', d.late_min, 'early_min', d.early_min, 'overtime_min', d.overtime_min, 'flags', d.flags)
@@ -1434,6 +1467,13 @@ create table if not exists public.att_pay (
   updated_by uuid references public.profiles (id) on delete set null
 );
 alter table public.att_pay enable row level security;
+-- Hari lebih (Glenn, 30 Nov 2026): each day ON above the month's minimum (days in the period
+-- minus one OFF per week) is paid at this rate. Gaji pokok is pro-rata below the minimum.
+alter table public.att_pay add column if not exists extra_day_rate int not null default 0 check (extra_day_rate between 0 and 10000000);
+-- Jenis gaji (Glenn, 30 Nov 2026: Kevin is part-time): 'bulanan' follows the minimal masuk rule above;
+-- 'harian' is paid day_rate x days ON plus approved lembur, with no minimum and no jatah OFF.
+alter table public.att_pay add column if not exists pay_basis text not null default 'bulanan' check (pay_basis in ('bulanan', 'harian'));
+alter table public.att_pay add column if not exists day_rate int not null default 0 check (day_rate between 0 and 10000000);
 revoke all on public.att_pay from anon, authenticated;
 
 create or replace function public.owner_pay_list() returns json
@@ -1443,13 +1483,16 @@ declare me uuid := public._require(array['owner'], 'Hanya pemilik.');
 begin
   return coalesce((select json_agg(json_build_object('staff_id', p.id, 'base_salary', coalesce(a.base_salary, 0),
       'meal_per_day', coalesce(a.meal_per_day, 0), 'transport', coalesce(a.transport, 0), 'overtime_rate', coalesce(a.overtime_rate, 0),
+      'extra_day_rate', coalesce(a.extra_day_rate, 0), 'pay_basis', coalesce(a.pay_basis, 'bulanan'), 'day_rate', coalesce(a.day_rate, 0),
       'join_date', a.join_date, 'job_title', a.job_title, 'updated_at', a.updated_at))
     from profiles p left join att_pay a on a.staff_id = p.id
     where p.role in ('staff', 'manager') and p.deleted_at is null), '[]');
 end $$;
 
+drop function if exists public.owner_set_pay(uuid, int, int, int, int, date, text);
+drop function if exists public.owner_set_pay(uuid, int, int, int, int, date, text, int);
 create or replace function public.owner_set_pay(p_staff uuid, p_base int, p_meal int, p_transport int, p_overtime_rate int,
-  p_join date, p_title text) returns void
+  p_join date, p_title text, p_extra_day int default null, p_basis text default null, p_day_rate int default null) returns void
 language plpgsql security definer set search_path = public
 as $$
 declare me uuid := public._require(array['owner'], 'Hanya pemilik.');
@@ -1457,14 +1500,18 @@ begin
   if not exists (select 1 from profiles where id = p_staff and role in ('staff', 'manager') and deleted_at is null) then
     raise exception 'Staf tidak ditemukan.';
   end if;
-  if least(coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0)) < 0 then
+  if least(coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), coalesce(p_extra_day, 0), coalesce(p_day_rate, 0)) < 0 then
     raise exception 'Angka tidak boleh minus.';
   end if;
-  insert into att_pay (staff_id, base_salary, meal_per_day, transport, overtime_rate, join_date, job_title, updated_at, updated_by)
-  values (p_staff, coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), p_join,
-          nullif(trim(p_title), ''), now(), me)
+  if p_basis is not null and p_basis not in ('bulanan', 'harian') then raise exception 'Jenis gaji tidak dikenal.'; end if;
+  -- A null p_extra_day, p_basis or p_day_rate (an older page) keeps what is saved.
+  insert into att_pay (staff_id, base_salary, meal_per_day, transport, overtime_rate, extra_day_rate, pay_basis, day_rate, join_date, job_title, updated_at, updated_by)
+  values (p_staff, coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), coalesce(p_extra_day, 0),
+          coalesce(p_basis, 'bulanan'), coalesce(p_day_rate, 0), p_join, nullif(trim(p_title), ''), now(), me)
   on conflict (staff_id) do update set base_salary = excluded.base_salary, meal_per_day = excluded.meal_per_day,
-    transport = excluded.transport, overtime_rate = excluded.overtime_rate, join_date = excluded.join_date,
+    transport = excluded.transport, overtime_rate = excluded.overtime_rate,
+    extra_day_rate = coalesce(p_extra_day, att_pay.extra_day_rate), pay_basis = coalesce(p_basis, att_pay.pay_basis),
+    day_rate = coalesce(p_day_rate, att_pay.day_rate), join_date = excluded.join_date,
     job_title = excluded.job_title, updated_at = now(), updated_by = me;
   perform public._log('gaji_staf', jsonb_build_object('staff', p_staff));
 end $$;

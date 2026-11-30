@@ -25,7 +25,9 @@ const D = {
   att_status: () => {
     const b = myBlock(today), l = [...myLeave, ...V.leaveList().filter((x) => x.staff_id === meId)];
     return { name: ranny.name, next: nextList(), last: P.get('next') ? { action: 'masuk', at: b ? b.masuk : at('10:58') } : null,
-      today_scans: P.get('next') ? [{ action: 'masuk', at: b ? b.masuk : at('10:58'), via: 'qr' }] : [], today_report: [{ flags: [] }],
+      // ?scans=masuk@08:02,istirahat@12:30: today's scans for the presensi checklist (30 Nov 2026).
+      today_scans: P.get('scans') ? P.get('scans').split(',').map((x) => { const [action, t] = x.split('@'); return { action, at: at(t || '08:00'), via: 'qr' }; })
+        : P.get('next') ? [{ action: 'masuk', at: b ? b.masuk : at('10:58'), via: 'qr' }] : [], today_report: [{ flags: [] }],
       week: Array.from({ length: 14 }, (_, i) => { const d = addD(today, i); return { date: d, leave: SD.onLeave(meId, d), blocks: SD.blocksOf(meId, d).map(({ kind, start, end, shift }) => ({ kind, start, end, shift })) }; }),
       leave: l.map(({ id, start, end, reason, status, note }) => ({ id, start, end, reason, status, ...(note ? { note } : {}) })), leave_from: addD(today, 7), location_required: true };
   },

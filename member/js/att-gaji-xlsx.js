@@ -49,6 +49,15 @@ export function dayMark(rows, date, today) {
   return '';
 }
 
+// Minimal masuk (Glenn, 30 Nov 2026): one OFF per full week of the period, every other day is a
+// working day. Gaji pokok is paid in full at the minimum, pro-rata below it; each day ON above it
+// is a hari lebih (OFF LEMBUR), paid at the person's own rate (att_pay.extra_day_rate).
+export const offAllowance = (nDays) => Math.floor(nDays / 7);
+export const minDays = (nDays) => nDays - offAllowance(nDays);
+// Harian (part-time, Glenn 30 Nov 2026: Kevin): day rate x days ON plus approved lembur; no minimum,
+// so no hari lebih. pay_basis comes from att_recap_range (also in the staff copy) or owner_pay_list.
+const isHarian = (p, pp) => (pp?.pay_basis || p.pay_basis) === 'harian';
+
 const col = (n) => { let s = ''; n += 1; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 // Every row gets an explicit height (26 Nov 2026): without one, the iPhone and Mac preview
 // (Quick Look, opening the file from WhatsApp) guessed a giant first row and showed a blank page.
@@ -127,7 +136,9 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       put(r, cT, '', st(null));
       put(r, cT + 1, jam(p.overtime_approved_min), st(null));
       put(r, cT + 2, p.late_count || 0, st(null));
-      put(r, cT + 3, '', st(null));
+      const minimal = minDays(days.length);
+      if (isHarian(p, pay[p.id])) put(r, cT + 3, 0, st(null));
+      else put(r, cT + 3, Math.max(0, count('ON') - minimal), st(null), `MAX(0,COUNTIF(${span},"ON")-${minimal})`);
       put(r, cT + 4, count('OFF'), st(null, { b: true }), `COUNTIF(${span},"OFF")`);
       put(r, cT + 5, count('IZIN'), st(null, { b: true }), `COUNTIF(${span},"IZIN")`);
       put(r, cT + 6, count('A'), st(null, { b: true }), `COUNTIF(${span},"A")`);
@@ -152,24 +163,27 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   };
   const RP = '#,##0';
   const head = ['No.', 'Nama', 'Join Date', 'Jabatan', 'No Rekening', 'Gaji Pokok ', 'Staff Meal', 'ALPHA', 'IZIN', 'SAKIT', 'MASUK', 'OFF',
-    'LEMBUR', 'transportasi tambahan', 'TELAT', 'Absensi', 'Bonus Omset Bln Lalu', 'Kasbon', 'TUNJANGAN MAKAN STAF', 'GAJI 1 HARI', 'Total Yang Diterima sebenarnya'];
+    'LEMBUR', 'transportasi tambahan', 'TELAT', 'Masuk dihitung', 'Bonus Omset Bln Lalu', 'Kasbon', 'TUNJANGAN MAKAN STAF', 'GAJI 1 HARI',
+    'Hari lebih', 'Tarif hari lebih', 'Total Yang Diterima sebenarnya'];
   const A = (c, row) => `Absensi!${col(c)}${row}`;
   let g = 0;
   const same = groups.every((x) => x.from === groups[0]?.from && x.to === groups[0]?.to);
   const title = !groups.length ? '' : same ? `PERIODE ${periodTitle(groups[0].from, groups[0].to).toUpperCase()}` : 'PERIODE PER OUTLET (LIHAT BARIS OUTLET)';
   gput(g, 0, title, st(null, { b: true, left: true, noBorder: true }));
-  gput(g, 20, 'WORKING DAYS ', st(null, { b: true, noBorder: true }));
-  gput(g + 1, 18, 'Tarif lembur per jam', st(null, { b: true, left: true, noBorder: true }));
-  gput(g + 1, 20, 0, st(C.yellow), null, RP);
-  const rate = '$U$2';
+  gput(g, 22, 'MINIMAL MASUK', st(null, { b: true, noBorder: true }));
+  gput(g + 1, 20, 'Tarif lembur per jam', st(null, { b: true, left: true, noBorder: true }));
+  gput(g + 1, 22, 0, st(C.yellow), null, RP);
+  const rate = '$W$2';
   g += 2;
   const totals = []; let grand = 0;
   for (const { employer: emp, from, to, people: list } of groups) {
     g++;
     gput(g, 0, `OUTLET : ${emp.toUpperCase()} PAPAYA BANDUNG`, st(null, { b: true, left: true, noBorder: true }));
     gput(g, 4, `PERIODE ${periodTitle(from, to).toUpperCase()}`, st(null, { b: true, left: true, noBorder: true }));
-    gput(g, 20, dayList(from, to).length, st(null, { b: true }));
-    const wd = `$U$${g + 1}`;
+    const nDays = dayList(from, to).length, minimal = minDays(nDays);
+    gput(g, 13, `${nDays} hari · jatah OFF ${offAllowance(nDays)} (1 per minggu) · minimal masuk ${minimal} hari`, st(null, { left: true, noBorder: true }));
+    gput(g, 22, minimal, st(null, { b: true }));
+    const wd = `$W$${g + 1}`;
     g++;
     head.forEach((h, i) => gput(g, i, h, st(C.orange, { b: true, wrap: true })));
     g += 2;
@@ -184,8 +198,9 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       const pp = pay[p.id] || {};
       gput(g, 0, n + 1, st(null)); gput(g, 1, p.full_name || p.name, txt);
       gput(g, 2, pp.join_date ? pp.join_date.split('-').reverse().join('/') : '', txt);
-      gput(g, 3, pp.job_title || ROLE[p.role] || 'Staff', txt); gput(g, 4, acct, txt);
-      gput(g, 5, pp.base_salary || 0, st(C.yellow), null, RP); gput(g, 6, pp.meal_per_day || 0, st(C.yellow), null, RP);
+      const harian = isHarian(p, pp);
+      gput(g, 3, pp.job_title || (harian ? 'Part-time' : ROLE[p.role] || 'Staff'), txt); gput(g, 4, acct, txt);
+      gput(g, 5, harian ? 0 : pp.base_salary || 0, st(harian ? null : C.yellow), null, RP); gput(g, 6, pp.meal_per_day || 0, st(C.yellow), null, RP);
       const v = (c) => ws[`${col(c)}${ar}`]?.v || 0;
       gput(g, 7, v(cT + 6), st(null), A(cT + 6, ar));
       gput(g, 8, v(cT + 5), st(null), A(cT + 5, ar));
@@ -197,29 +212,36 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 12, otH * (pp.overtime_rate || 0), st(null), `${A(cT + 1, ar)}*${pp.overtime_rate || rate}`, RP);
       gput(g, 13, pp.transport || 0, st(C.yellow), null, RP);
       gput(g, 14, v(cT + 2), st(null), A(cT + 2, ar));
-      gput(g, 15, v(cT + 7) + v(cT + 4), st(null), `K${R}+L${R}`);
+      // Pro-rata: days ON up to the minimum earn gaji pokok / minimal each; OFF days are part of the full gaji.
+      // Harian: every day ON is paid at the day rate (typed in GAJI 1 HARI), nothing extra.
+      const masuk = v(cT + 7), counted = harian ? masuk : Math.min(masuk, minimal), extra = harian ? 0 : Math.max(0, masuk - minimal);
+      gput(g, 15, counted, st(null), harian ? `K${R}` : `MIN(K${R},${wd})`);
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
-      const nDays = dayList(from, to).length, masuk = v(cT + 7), absen = masuk + v(cT + 4);
-      const meal = (pp.meal_per_day || 0) * masuk, perDay = nDays ? (pp.base_salary || 0) / nDays : 0;
-      const total = Math.round(perDay * absen + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
+      const meal = (pp.meal_per_day || 0) * masuk, perDay = harian ? pp.day_rate || 0 : minimal ? (pp.base_salary || 0) / minimal : 0;
+      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
       gput(g, 18, meal, st(null), `G${R}*K${R}`, RP);
-      gput(g, 19, Math.round(perDay), st(null), `IF(${wd}=0,0,F${R}/${wd})`, RP);
-      gput(g, 20, total, st(null, { b: true }), `T${R}*P${R}-R${R}+Q${R}+S${R}+N${R}+M${R}`, RP);
+      if (harian) gput(g, 19, perDay, st(C.yellow), null, RP);
+      else gput(g, 19, Math.round(perDay), st(null), `IF(${wd}=0,0,F${R}/${wd})`, RP);
+      gput(g, 20, extra, st(null), harian ? null : A(cT + 3, ar));
+      gput(g, 21, harian ? 0 : pp.extra_day_rate || 0, st(harian ? null : C.yellow), null, RP);
+      gput(g, 22, total, st(null, { b: true }), `T${R}*P${R}+U${R}*V${R}-R${R}+Q${R}+S${R}+N${R}+M${R}`, RP);
       sums.push(total);
       g++;
     });
     gput(g, 0, 'TOTAL', st(null, { b: true, left: true }));
-    gput(g, 20, sums.reduce((a, x) => a + x, 0), st(null, { b: true }), `SUM(U${top}:U${Math.max(g, top)})`, RP);
-    totals.push(`U${g + 1}`); grand += sums.reduce((a, x) => a + x, 0);
+    gput(g, 22, sums.reduce((a, x) => a + x, 0), st(null, { b: true }), `SUM(W${top}:W${Math.max(g, top)})`, RP);
+    totals.push(`W${g + 1}`); grand += sums.reduce((a, x) => a + x, 0);
     g += 2;
   }
-  if (groups.length > 1) { gput(g, 0, 'TOTAL SEMUA OUTLET', st(null, { b: true, left: true })); gput(g, 20, grand, st(null, { b: true }), totals.join('+'), RP); g++; }
+  if (groups.length > 1) { gput(g, 0, 'TOTAL SEMUA OUTLET', st(null, { b: true, left: true })); gput(g, 22, grand, st(null, { b: true }), totals.join('+'), RP); g++; }
   g++;
-  gput(g, 0, 'Gaji pokok, staff meal, transportasi dan tarif lembur diambil dari Profil staf > Gaji (diisi pemilik). Kolom kuning bisa diubah di file ini; bonus dan kasbon diisi sendiri. Lembur = jam lembur yang disetujui x tarif (tarif staf, atau U2 bila kosong).', st(null, { left: true, noBorder: true, sz: 9 }));
-  gs['!ref'] = `A1:U${g + 1}`;
+  gput(g, 0, 'Gaji pokok, staff meal, transportasi, tarif lembur dan tarif hari lebih diambil dari Profil staf > Gaji (diisi pemilik). Kolom kuning bisa diubah di file ini; bonus dan kasbon diisi sendiri. Lembur = jam lembur yang disetujui x tarif (tarif staf, atau W2 bila kosong).', st(null, { left: true, noBorder: true, sz: 9 }));
+  g++;
+  gput(g, 0, 'Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu). Gaji pokok penuh bila masuk minimal; di bawahnya dibayar per hari masuk (gaji pokok : minimal). Hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Izin tidak dihitung masuk. Gaji harian (part-time): gaji 1 hari x hari masuk + lembur, tanpa minimal.', st(null, { left: true, noBorder: true, sz: 9 }));
+  gs['!ref'] = `A1:W${g + 1}`;
   gs['!merges'] = gm;
   gs['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 11 }, { wch: 9 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 8 }, { wch: 6 },
-    { wch: 11 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 12 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 16 }];
+    { wch: 11 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 12 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 8 }, { wch: 11 }, { wch: 16 }];
 
   const quota = quotaSheet(groups, today, scans);
   [ws, gs, quota].forEach(setRowHeights);
@@ -254,7 +276,7 @@ function quotaSheet(groups, today, scans) {
     for (const p of people) {
       const quota = (p.work_target_min ?? 540) / 60;
       put(r, 0, `KUOTA JAM KERJA: ${(p.full_name || p.name).toUpperCase()} (${employer.toUpperCase()})`, bold); r++;
-      put(r, 0, `Periode ${periodTitle(from, to)} · kuota ${quota.toLocaleString('id-ID')} jam per hari kerja (di luar istirahat) · waktu scan dalam WIB, * = dicatat lewat koreksi, bukan scan QR`, st(null, { left: true, noBorder: true })); r++;
+      put(r, 0, `Periode ${periodTitle(from, to)} · kuota ${quota.toLocaleString('id-ID')} jam per hari kerja (di luar istirahat) · waktu scan dalam WIB, * = dicatat lewat koreksi, bukan scan QR, (otomatis) = lupa scan pulang, ditutup sesuai jadwal · jam kerja dibulatkan ke jadwal bila tepat waktu`, st(null, { left: true, noBorder: true })); r++;
       head.forEach((h, i) => put(r, i, h, st(C.orange, { b: true, wrap: true }))); r++;
       const top = r + 1;
       for (const d of dayList(from, to)) {
@@ -265,8 +287,11 @@ function quotaSheet(groups, today, scans) {
         const ins = rows.map((x) => x.masuk).filter(Boolean).sort(), outs = rows.map((x) => x.pulang).filter(Boolean).sort();
         const daySc = scans?.[p.id]?.[d];
         // Times per action; without the scan list (older data or a failed read) Masuk and Pulang come from the recap.
-        const times = (act) => daySc ? daySc.filter((e) => e.action === act).map((e) => clock(e.at) + (e.via === 'koreksi' ? '*' : '')).join(', ')
+        const scanned = (act) => daySc ? daySc.filter((e) => e.action === act).map((e) => clock(e.at) + (e.via === 'koreksi' ? '*' : '')).join(', ')
           : act === 'masuk' ? clock(ins[0]) : act === 'pulang' ? clock(outs[outs.length - 1]) : '';
+        // Pulang otomatis (30 Nov 2026): no Pulang scan by 23:59, closed at the shift's end.
+        const auto = rows.find((x) => (x.flags || []).includes('pulang_otomatis'));
+        const times = (act) => { const t = scanned(act); return act === 'pulang' && auto && !t ? `${clock(auto.pulang)} (otomatis)` : t; };
         // Today has not passed yet (Glenn, 26 Nov 2026): its hours so far are shown, but it is not
         // judged against the quota and stays out of the totals until the day is over.
         const open = mark === 'ON' && d >= today;

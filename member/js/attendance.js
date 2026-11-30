@@ -17,6 +17,7 @@ const KIND = { kerja: 'Kerja', kuliah: 'Kuliah', tidak_bisa: 'Tidak bisa', libur
 const FLAG = {
   terlambat: ['Terlambat', 'tag-warn'], tidak_hadir: ['Tidak hadir', 'tag-bad'],
   tidak_scan_pulang: ['Tidak scan pulang', 'tag-bad'], tidak_scan_kembali: ['Tidak scan kembali', 'tag-bad'],
+  pulang_otomatis: ['Lupa scan pulang, ditutup sesuai jadwal', 'tag-warn'],
   istirahat_lebih: ['Istirahat lebih lama', 'tag-warn'], pulang_awal: ['Pulang lebih awal', 'tag-warn'],
   pulang_lewat: ['Pulang lewat 10 menit', 'tag-warn'], lembur: ['Lembur, perlu disetujui', 'tag-warn'],
   di_luar_jadwal: ['Di luar jadwal', 'tag-warn'], lokasi_kurang_akurat: ['Lokasi kurang akurat', 'tag-warn'],
@@ -1212,17 +1213,30 @@ async function profilePart(p, opts) {
     const num = (name, label, v, hint) => `<label class="field"><span>${label}${hint ? ` <span class="hint">${hint}</span>` : ''}</span>
       <input type="number" inputmode="numeric" min="0" step="1000" name="${name}" value="${v || 0}"></label>`;
     const done = await formDialog({ title: `Gaji ${s.full_name || s.name}`, submitLabel: 'Simpan',
-      html: `${num('base', 'Gaji pokok per bulan', x.base_salary, 'dibagi jumlah hari periode')}
+      html: `<label class="field"><span>Jenis gaji</span><select name="basis">
+          <option value="bulanan"${x.pay_basis === 'harian' ? '' : ' selected'}>Bulanan (fulltime)</option>
+          <option value="harian"${x.pay_basis === 'harian' ? ' selected' : ''}>Harian (part-time)</option></select></label>
+        ${num('base', 'Gaji pokok per bulan', x.base_salary, 'bulanan: penuh bila masuk minimal hari periode − 1 OFF per minggu')}
+        ${num('day', 'Gaji per hari masuk', x.day_rate, 'harian: dikali hari masuk, tanpa minimal')}
         ${num('meal', 'Staff meal per hari masuk', x.meal_per_day)}
         ${num('transport', 'Transportasi tambahan per bulan', x.transport)}
         ${num('ot', 'Tarif lembur per jam', x.overtime_rate)}
+        ${num('extra', 'Tarif per hari lebih', x.extra_day_rate, 'bulanan: tiap hari masuk di atas minimal')}
         <label class="field"><span>Tanggal mulai kerja</span><input type="date" name="join" value="${esc(x.join_date || '')}"></label>
         <label class="field"><span>Jabatan <span class="hint">kosong = Staff</span></span><input type="text" name="title" maxlength="40" value="${esc(x.job_title || '')}"></label>
         <p class="muted small">Hanya terlihat oleh pemilik. Dipakai di sheet Gaji pada Rekap bulanan.</p>`,
       onSubmit: async (f) => {
         const n = (k) => Math.round(Number(f.elements[k].value) || 0);
-        await rpc('owner_set_pay', { p_staff: s.id, p_base: n('base'), p_meal: n('meal'), p_transport: n('transport'), p_overtime_rate: n('ot'),
-          p_join: f.elements.join.value || null, p_title: f.elements.title.value });
+        const args = { p_staff: s.id, p_base: n('base'), p_meal: n('meal'), p_transport: n('transport'), p_overtime_rate: n('ot'),
+          p_join: f.elements.join.value || null, p_title: f.elements.title.value };
+        const basis = f.elements.basis.value;
+        try { await rpc('owner_set_pay', { ...args, p_extra_day: n('extra'), p_basis: basis, p_day_rate: n('day') }); }
+        catch (err) {
+          // A database without gaji-minimal.sql yet: save the rest, then say the new fields need the update.
+          if (!/p_extra_day|p_basis|p_day_rate|PGRST202|Could not find/i.test(err.message)) throw err;
+          await rpc('owner_set_pay', args);
+          if (n('extra') || n('day') || basis === 'harian') throw new Error('Gaji lain tersimpan. Jenis gaji, gaji per hari dan tarif per hari lebih belum bisa disimpan: jalankan supabase/gaji-minimal.sql dulu.');
+        }
       } });
     if (done) { toast('Gaji tersimpan'); profilePart(p, opts); }
   }));
@@ -1408,9 +1422,10 @@ async function scanTab() {
       <p class="muted small">Berikutnya: ${s.next.map((a) => ACTION[a]).join(' atau ')}. Jam yang dicatat adalah jam server saat Anda menekan tombol. Presensi hanya dari HP Anda sendiri, di booth, dengan lokasi HP menyala.</p>`}
     <div class="notice" id="ab-note" hidden></div>
   </section>
-  <section class="panel stack">
-    <h2>Scan hari ini</h2>
-    ${s.today_scans.length ? `<ul class="list">${s.today_scans.map((e) => `<li><span class="grow">${ACTION[e.action]}${e.via === 'koreksi' ? ' <span class="muted small">(koreksi)</span>' : ''}</span><span class="num">${esc(time(e.at))}</span></li>`).join('')}</ul>` : '<p class="muted">Belum ada.</p>'}
+  <section class="panel stack" aria-labelledby="ab-steps-t">
+    <h2 id="ab-steps-t">Presensi hari ini</h2>
+    ${stepsHtml(s)}
+    ${s.today_scans.filter((e) => e.action === 'masuk').length > 1 ? `<details><summary class="small">Semua scan hari ini (${s.today_scans.length})</summary><ul class="list">${s.today_scans.map((e) => `<li><span class="grow">${ACTION[e.action]}${e.via === 'koreksi' ? ' <span class="muted small">(koreksi)</span>' : ''}</span><span class="num">${esc(time(e.at))}</span></li>`).join('')}</ul></details>` : ''}
     ${s.today_report.map((r) => flags(r.flags.filter((f) => !f.startsWith('sedang_')))).join(' ')}
   </section>
   <section class="panel stack" id="ab-hours" aria-labelledby="ab-hours-title" hidden></section>
@@ -1445,12 +1460,40 @@ function confirmHtml(check, s) {
   return `<h1 id="ab-cf-t">Catat ${esc(ACTION[a])} sekarang?</h1>
     <p>${esc(s.full_name || s.name)} · <span class="num">${esc(time(new Date()))}</span> · ${check.kind === 'istirahat' ? 'QR istirahat' : 'QR presensi'}</p>
     <div class="stat"><span>Shift hari ini</span><b>${esc(dayLine(s.week[0]))}</b></div>
+    ${stepsHtml(s, a)}
     ${warns.length ? `<div class="notice notice-warn" role="alert"><ul class="stack-sm" style="margin:0;padding-left:1.1rem">${warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
     <div class="stack-sm">
       <button class="btn btn-block btn-big" type="button" data-act="${a}">Ya, catat ${esc(ACTION[a])}</button>
       <button class="btn btn-quiet btn-block" type="button" id="ab-cancel">Batal</button>
     </div>
     <p class="muted small">Jam yang dicatat adalah jam saat Anda menekan tombol. Belum ada yang tercatat sebelum Anda menekan Ya.</p>`;
+}
+
+// Presensi checklist (Glenn, 30 Nov 2026): the day's four steps with what is done (and when),
+// the step this scan records ("Langkah ini") or what can come next, so staff see their progress
+// before and after each scan. Steps come from today's scans since the last Masuk; a break that was
+// never scanned once the day is finishing shows "Tidak dipakai".
+const STEPS = ['masuk', 'istirahat', 'kembali', 'pulang'];
+function stepsHtml(s, current = null) {
+  const scans = s.today_scans || [];
+  const fresh = current === 'masuk';
+  const from = scans.map((e) => e.action).lastIndexOf('masuk');
+  const ses = fresh || from < 0 ? [] : scans.slice(from);
+  const done = Object.fromEntries(STEPS.map((a) => [a, ses.find((e) => e.action === a)]));
+  const next = current ? [current] : (s.next || []);
+  const finishing = !!done.pulang || current === 'pulang';
+  const rows = STEPS.map((a, i) => {
+    const e = done[a];
+    const [st, note] = e ? ['done', `${time(e.at)}${e.via === 'koreksi' ? ' (koreksi)' : ''}`]
+      : a === current ? ['now', 'Langkah ini']
+      : !current && next.includes(a) && !done.pulang ? ['next', 'Berikutnya']
+      : finishing && (a === 'istirahat' || a === 'kembali') ? ['skip', 'Tidak dipakai']
+      : ['todo', ''];
+    return `<li class="att-step is-${st}"${st === 'now' ? ' aria-current="step"' : ''}><span class="att-step-n" aria-hidden="true">${i + 1}</span>
+      <span class="att-step-l">${ACTION[a]}</span><span class="att-step-t num">${esc(note)}</span></li>`;
+  }).join('');
+  const line = done.pulang && !current ? 'Selesai untuk hari ini.' : '';
+  return `<ol class="att-steps" aria-label="Langkah presensi hari ini">${rows}</ol>${line ? `<p class="muted small">${line}</p>` : ''}`;
 }
 
 const nowMin = (d = new Date()) => { const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d).split(':').map(Number); return h * 60 + m; };

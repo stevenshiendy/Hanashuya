@@ -769,6 +769,20 @@ main.w-owner.has-side, .w-owner .bar.has-side .bar-inner { max-width: calc(var(-
 .att-wb.is-off { display: block; border: 0; background: var(--color-paper-3); color: var(--color-muted); font-weight: 400; text-align: center; }
 .att-wb.is-note { display: inline-block; margin-top: var(--space-2xs); padding: 0 var(--space-2xs); border: 0; background: none; font-weight: 400; color: var(--color-muted); font-size: var(--text-sm); }
 .att-prof-form { flex: 1 1 100%; }
+/* Presensi checklist (30 Nov 2026): four steps, done / this scan / next / not used. */
+.att-steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.att-step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); padding-block: var(--space-xs); }
+.att-step:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: calc(50% + 14px); bottom: calc(-50% + 14px); width: 2px; background: var(--color-rule); }
+.att-step.is-done:not(:last-child)::after { background: var(--color-ink); }
+.att-step-n { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-pill); border: 2px solid var(--color-rule); background: var(--color-paper); color: var(--color-muted); font-size: var(--text-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.att-step-l { font-weight: 500; }
+.att-step-t { font-size: var(--text-sm); color: var(--color-muted); text-align: right; }
+.att-step.is-done .att-step-n { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
+.att-step.is-done .att-step-t { color: var(--color-ink); }
+.att-step.is-now .att-step-n { border-color: var(--color-accent); color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-tint); }
+.att-step.is-now .att-step-l, .att-step.is-now .att-step-t { color: var(--color-accent); font-weight: 600; }
+.att-step.is-next .att-step-n { border-color: var(--color-ink); color: var(--color-ink); }
+.att-step.is-skip .att-step-l, .att-step.is-todo .att-step-l { color: var(--color-muted); font-weight: 400; }
 
 /* Pilihan shift, design A: a card per shift; Ubah turns the card into its form */
 .sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-md); margin: 0; padding: 0; list-style: none; }

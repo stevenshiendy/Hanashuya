@@ -197,7 +197,7 @@ function stockView(body, d) {
 
 /* ---------------------------------------------------------------- Presensi */
 const FLAG = { terlambat: 'Terlambat', pulang_awal: 'Pulang awal', pulang_lewat: 'Pulang lewat', lembur: 'Lembur', istirahat_lebih: 'Istirahat lebih',
-  tidak_masuk: 'Tidak masuk', lupa_pulang: 'Lupa scan pulang', di_luar_jadwal: 'Di luar jadwal' };
+  tidak_masuk: 'Tidak masuk', lupa_pulang: 'Lupa scan pulang', pulang_otomatis: 'Lupa scan pulang, ditutup sesuai jadwal', di_luar_jadwal: 'Di luar jadwal' };
 function attView(body, d) {
   const rows = d.people.filter((p) => p.report.length || p.scans.length);
   const first = (p, a) => p.scans.find((s) => s.action === a);
