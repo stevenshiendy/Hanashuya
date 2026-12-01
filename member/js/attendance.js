@@ -994,6 +994,7 @@ function gajiPart(p, opts) {
       <button class="btn" type="button" id="am-gj-go">Unduh rekap bulanan</button>
       <button class="btn btn-quiet" type="button" id="am-gj-staf">Unduh untuk staf (tanpa gaji)</button>
     </div>
+    <div class="row" id="am-gj-one" role="group" aria-label="Rekap satu usaha saja"></div>
     <p class="muted small">Rekap bulanan berisi gaji dan nomor rekening staf: simpan di tempat pribadi. File untuk staf hanya berisi Absensi dan Kuota jam, tanpa sheet Gaji, untuk dicek staf.</p>
   </section>`;
   // Any range the owner or a manager picks (Glenn, 26 Nov 2026), up to a year as att_recap_range allows.
@@ -1025,17 +1026,19 @@ function gajiPart(p, opts) {
       : `Periode ${line(r[0], r[1])}`);
   };
   ['#am-gj-month', '#am-gj-mode', '#am-gj-from', '#am-gj-to'].forEach((k) => $(k, p).addEventListener('change', gjShow)); gjShow();
-  rpc('att_staff_list').then((l) => { staffList = l; gjShow(); }).catch(() => {});
+  // drawOne (below) redraws the per-outlet buttons once the staff list is in; it runs after this function returns.
+  rpc('att_staff_list').then((l) => { staffList = l; gjShow(); drawOne(); }).catch(() => {});
   // Two downloads (Glenn, 26 Nov 2026): the full file, and a copy for staff to check with no
   // Gaji sheet (no salaries, no rekening): Absensi and Kuota jam only.
-  const download = async (b, forStaff) => {
+  // One outlet only (Glenn, 1 Dec 2026): the same file with just that employer's people and period.
+  const download = async (b, forStaff, only = null) => {
     busy(b, true, 'Menyiapkan…');
     try {
       const [a, z] = gjRange(), bad = gjCheck([a, z]);
       if (bad) throw new Error(bad);
       const [staff] = await Promise.all([rpc('att_staff_list'), loadStyledSheetJS()]);
       staffList = staff;
-      const emps = employers(), byId = Object.fromEntries(staff.map((x) => [x.id, x]));
+      const emps = only ? [only] : employers(), byId = Object.fromEntries(staff.map((x) => [x.id, x]));
       // One att_recap_range call per distinct range, then each employer takes its own people.
       const ranges = [...new Set(emps.map((emp) => rangeFor(emp).join('|')))];
       const recs = Object.fromEntries(await Promise.all(ranges.map(async (k) => {
@@ -1061,12 +1064,19 @@ function gajiPart(p, opts) {
         }
       } catch { scans = null; }
       const wb = buildGajiBook(window.XLSX, { groups, staff, today: ymd(), pay, withPay: !forStaff, scans });
-      const base = forStaff ? 'absensi' : 'absensi-gaji';
+      const base = (forStaff ? 'absensi' : 'absensi-gaji') + (only ? `-${only.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : '');
       window.XLSX.writeFile(wb, mode() === 'custom' ? `${base}-${a}-sampai-${z}.xlsx` : `${base}-${month()}.xlsx`);
     } catch (err) { notice($('#am-gj-msg', p), err.message); }
     busy(b, false);
   };
   $('#am-gj-go', p).addEventListener('click', (e) => download(e.currentTarget, false));
+  // A button per employer (Hanashuya, Kaaramel Juice, or whatever the staff list holds).
+  const drawOne = () => {
+    const box = $('#am-gj-one', p), list = [...new Set(['Hanashuya', 'Kaaramel Juice', ...employers()])];
+    box.innerHTML = list.map((emp, i) => `<button class="btn btn-quiet" type="button" data-gj-one="${i}">Unduh ${esc(emp)} saja</button>`).join('');
+    $$('[data-gj-one]', box).forEach((b) => b.addEventListener('click', (e) => download(e.currentTarget, false, list[Number(b.dataset.gjOne)])));
+  };
+  drawOne();
   $('#am-gj-staf', p).addEventListener('click', (e) => download(e.currentTarget, true));
 }
 
@@ -1221,6 +1231,9 @@ async function profilePart(p, opts) {
         ${num('meal', 'Staff meal per hari masuk', x.meal_per_day)}
         ${num('transport', 'Transportasi tambahan per bulan', x.transport)}
         ${num('ot', 'Tarif lembur per jam', x.overtime_rate)}
+        <div class="row"><label class="field"><span>Training mulai</span><input type="date" name="trs" value="${esc(x.training_start || '')}"></label>
+          <label class="field"><span>Training selesai</span><input type="date" name="tre" value="${esc(x.training_end || '')}"></label></div>
+        ${num('trfee', 'Fee training per hari', x.training_fee ?? 50000, 'hari training tercatat ON, tidak dihitung di gaji pokok, dibayar fee ini')}
         ${num('extra', 'Tarif per hari lebih', x.extra_day_rate, 'bulanan: tiap hari masuk di atas minimal')}
         <label class="field"><span>Tanggal mulai kerja</span><input type="date" name="join" value="${esc(x.join_date || '')}"></label>
         <label class="field"><span>Jabatan <span class="hint">kosong = Staff</span></span><input type="text" name="title" maxlength="40" value="${esc(x.job_title || '')}"></label>
@@ -1230,12 +1243,15 @@ async function profilePart(p, opts) {
         const args = { p_staff: s.id, p_base: n('base'), p_meal: n('meal'), p_transport: n('transport'), p_overtime_rate: n('ot'),
           p_join: f.elements.join.value || null, p_title: f.elements.title.value };
         const basis = f.elements.basis.value;
-        try { await rpc('owner_set_pay', { ...args, p_extra_day: n('extra'), p_basis: basis, p_day_rate: n('day') }); }
+        const trs = f.elements.trs.value || null, tre = f.elements.tre.value || null;
+        if (!trs !== !tre) throw new Error('Isi tanggal mulai dan selesai training, atau kosongkan keduanya.');
+        const training = { p_training_start: trs, p_training_end: tre, p_training_fee: n('trfee'), p_training_clear: !trs && !!x.training_start };
+        try { await rpc('owner_set_pay', { ...args, p_extra_day: n('extra'), p_basis: basis, p_day_rate: n('day'), ...training }); }
         catch (err) {
           // A database without gaji-minimal.sql yet: save the rest, then say the new fields need the update.
-          if (!/p_extra_day|p_basis|p_day_rate|PGRST202|Could not find/i.test(err.message)) throw err;
+          if (!/p_extra_day|p_basis|p_day_rate|p_training|PGRST202|Could not find/i.test(err.message)) throw err;
           await rpc('owner_set_pay', args);
-          if (n('extra') || n('day') || basis === 'harian') throw new Error('Gaji lain tersimpan. Jenis gaji, gaji per hari dan tarif per hari lebih belum bisa disimpan: jalankan supabase/gaji-minimal.sql dulu.');
+          if (n('extra') || n('day') || basis === 'harian' || trs) throw new Error('Gaji lain tersimpan. Jenis gaji, gaji per hari, tarif per hari lebih dan masa training belum bisa disimpan: jalankan supabase/gaji-training.sql dulu.');
         }
       } });
     if (done) { toast('Gaji tersimpan'); profilePart(p, opts); }

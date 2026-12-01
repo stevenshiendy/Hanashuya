@@ -1338,6 +1338,9 @@ begin
       select p.id, public._first_name(p.full_name) as name, p.full_name, p.whatsapp, p.role,
         -- Jenis gaji only (no amounts), so the staff copy of the export can fill OFF LEMBUR right.
         coalesce((select a.pay_basis from att_pay a where a.staff_id = p.id), 'bulanan') as pay_basis,
+        -- Masa training dates only (no fee), so the staff copy marks those days ON too.
+        (select a.training_start from att_pay a where a.staff_id = p.id) as training_start,
+        (select a.training_end from att_pay a where a.staff_id = p.id) as training_end,
         b.bank_name, b.bank_account, b.bank_holder,
         (select count(distinct d.work_date) from dd d where d.sid = p.id and d.masuk is not null) as days_worked,
         (select coalesce(sum(d.worked_min), 0) from dd d where d.sid = p.id) as worked_min,
@@ -1474,6 +1477,12 @@ alter table public.att_pay add column if not exists extra_day_rate int not null 
 -- 'harian' is paid day_rate x days ON plus approved lembur, with no minimum and no jatah OFF.
 alter table public.att_pay add column if not exists pay_basis text not null default 'bulanan' check (pay_basis in ('bulanan', 'harian'));
 alter table public.att_pay add column if not exists day_rate int not null default 0 check (day_rate between 0 and 10000000);
+-- Masa training (Glenn, 1 Dec 2026): every day from training_start to training_end is ON in the
+-- Rekap bulanan, but unpaid in the gaji (pro-rata on the month without those days) and paid at
+-- training_fee per day instead.
+alter table public.att_pay add column if not exists training_start date;
+alter table public.att_pay add column if not exists training_end date;
+alter table public.att_pay add column if not exists training_fee int not null default 50000 check (training_fee between 0 and 10000000);
 revoke all on public.att_pay from anon, authenticated;
 
 create or replace function public.owner_pay_list() returns json
@@ -1484,6 +1493,7 @@ begin
   return coalesce((select json_agg(json_build_object('staff_id', p.id, 'base_salary', coalesce(a.base_salary, 0),
       'meal_per_day', coalesce(a.meal_per_day, 0), 'transport', coalesce(a.transport, 0), 'overtime_rate', coalesce(a.overtime_rate, 0),
       'extra_day_rate', coalesce(a.extra_day_rate, 0), 'pay_basis', coalesce(a.pay_basis, 'bulanan'), 'day_rate', coalesce(a.day_rate, 0),
+      'training_start', a.training_start, 'training_end', a.training_end, 'training_fee', coalesce(a.training_fee, 50000),
       'join_date', a.join_date, 'job_title', a.job_title, 'updated_at', a.updated_at))
     from profiles p left join att_pay a on a.staff_id = p.id
     where p.role in ('staff', 'manager') and p.deleted_at is null), '[]');
@@ -1491,8 +1501,13 @@ end $$;
 
 drop function if exists public.owner_set_pay(uuid, int, int, int, int, date, text);
 drop function if exists public.owner_set_pay(uuid, int, int, int, int, date, text, int);
+drop function if exists public.owner_set_pay(uuid, int, int, int, int, date, text, int, text, int);
+-- p_training_start / p_training_end null with p_training_clear false keeps the saved training;
+-- p_training_clear true removes it.
 create or replace function public.owner_set_pay(p_staff uuid, p_base int, p_meal int, p_transport int, p_overtime_rate int,
-  p_join date, p_title text, p_extra_day int default null, p_basis text default null, p_day_rate int default null) returns void
+  p_join date, p_title text, p_extra_day int default null, p_basis text default null, p_day_rate int default null,
+  p_training_start date default null, p_training_end date default null, p_training_fee int default null,
+  p_training_clear boolean default false) returns void
 language plpgsql security definer set search_path = public
 as $$
 declare me uuid := public._require(array['owner'], 'Hanya pemilik.');
@@ -1500,18 +1515,25 @@ begin
   if not exists (select 1 from profiles where id = p_staff and role in ('staff', 'manager') and deleted_at is null) then
     raise exception 'Staf tidak ditemukan.';
   end if;
-  if least(coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), coalesce(p_extra_day, 0), coalesce(p_day_rate, 0)) < 0 then
+  if least(coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), coalesce(p_extra_day, 0), coalesce(p_day_rate, 0), coalesce(p_training_fee, 0)) < 0 then
     raise exception 'Angka tidak boleh minus.';
   end if;
   if p_basis is not null and p_basis not in ('bulanan', 'harian') then raise exception 'Jenis gaji tidak dikenal.'; end if;
+  if (p_training_start is null) <> (p_training_end is null) then raise exception 'Isi tanggal mulai dan selesai training.'; end if;
+  if p_training_end < p_training_start then raise exception 'Tanggal selesai training harus sesudah tanggal mulai.'; end if;
+  if p_training_end - p_training_start > 90 then raise exception 'Masa training paling lama 90 hari.'; end if;
   -- A null p_extra_day, p_basis or p_day_rate (an older page) keeps what is saved.
-  insert into att_pay (staff_id, base_salary, meal_per_day, transport, overtime_rate, extra_day_rate, pay_basis, day_rate, join_date, job_title, updated_at, updated_by)
+  insert into att_pay (staff_id, base_salary, meal_per_day, transport, overtime_rate, extra_day_rate, pay_basis, day_rate, join_date, job_title, updated_at, updated_by,
+    training_start, training_end, training_fee)
   values (p_staff, coalesce(p_base, 0), coalesce(p_meal, 0), coalesce(p_transport, 0), coalesce(p_overtime_rate, 0), coalesce(p_extra_day, 0),
-          coalesce(p_basis, 'bulanan'), coalesce(p_day_rate, 0), p_join, nullif(trim(p_title), ''), now(), me)
+          coalesce(p_basis, 'bulanan'), coalesce(p_day_rate, 0), p_join, nullif(trim(p_title), ''), now(), me, p_training_start, p_training_end, coalesce(p_training_fee, 50000))
   on conflict (staff_id) do update set base_salary = excluded.base_salary, meal_per_day = excluded.meal_per_day,
     transport = excluded.transport, overtime_rate = excluded.overtime_rate,
     extra_day_rate = coalesce(p_extra_day, att_pay.extra_day_rate), pay_basis = coalesce(p_basis, att_pay.pay_basis),
     day_rate = coalesce(p_day_rate, att_pay.day_rate), join_date = excluded.join_date,
+    training_start = case when p_training_clear then null else coalesce(p_training_start, att_pay.training_start) end,
+    training_end = case when p_training_clear then null else coalesce(p_training_end, att_pay.training_end) end,
+    training_fee = coalesce(p_training_fee, att_pay.training_fee),
     job_title = excluded.job_title, updated_at = now(), updated_by = me;
   perform public._log('gaji_staf', jsonb_build_object('staff', p_staff));
 end $$;
