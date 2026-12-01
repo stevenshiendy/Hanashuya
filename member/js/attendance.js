@@ -1216,8 +1216,8 @@ async function profilePart(p, opts) {
       html: `<label class="field"><span>Jenis gaji</span><select name="basis">
           <option value="bulanan"${x.pay_basis === 'harian' ? '' : ' selected'}>Bulanan (fulltime)</option>
           <option value="harian"${x.pay_basis === 'harian' ? ' selected' : ''}>Harian (part-time)</option></select></label>
-        ${num('base', 'Gaji pokok per bulan', x.base_salary, 'bulanan: penuh bila masuk minimal hari periode − 1 OFF per minggu')}
-        ${num('day', 'Gaji per hari masuk', x.day_rate, 'harian: dikali hari masuk, tanpa minimal')}
+        ${num('base', 'Gaji pokok per bulan', x.base_salary, 'bulanan: penuh bila masuk minimal hari periode − 1 OFF per minggu; harian: dibagi hari kerja bulan itu, dikali hari masuk')}
+        ${num('day', 'Gaji per hari masuk', x.day_rate, 'harian tanpa gaji pokok saja: tarif tetap per hari')}
         ${num('meal', 'Staff meal per hari masuk', x.meal_per_day)}
         ${num('transport', 'Transportasi tambahan per bulan', x.transport)}
         ${num('ot', 'Tarif lembur per jam', x.overtime_rate)}
