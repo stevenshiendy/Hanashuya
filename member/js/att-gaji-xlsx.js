@@ -57,9 +57,10 @@ export const minDays = (nDays) => nDays - offAllowance(nDays);
 // Harian (part-time, Glenn 30 Nov 2026: Kevin): day rate x days ON plus approved lembur; no minimum,
 // so no hari lebih. pay_basis comes from att_recap_range (also in the staff copy) or owner_pay_list.
 const isHarian = (p, pp) => (pp?.pay_basis || p.pay_basis) === 'harian';
-// Harian day rate (Glenn, 30 Nov 2026: "if there are 31 days it is 2,5 mill : working days"):
-// with a gaji pokok, gaji pokok / that period's minimal masuk (Nov 30 days: 2.500.000 / 26 = 96.154;
-// 31 days: / 27); without one, the fixed Gaji per hari (att_pay.day_rate).
+// Gaji 1 hari (Glenn, 1 Dec 2026, replacing "gaji pokok : minimal masuk"): gaji pokok / every day of
+// the period (Nov 30 days: 2.500.000 / 30 = 83.333). Bulanan: OFF days are paid, A (and izin) is not,
+// so masuk dihitung = ON - training + OFF. Harian: days ON only. Without a gaji pokok, harian uses the
+// fixed Gaji per hari (att_pay.day_rate). Minimal masuk still sets where hari lebih starts.
 
 // Masa training (Glenn, 1 Dec 2026): every day in the person's training dates is ON, but unpaid in
 // the gaji (gaji pokok is pro-rata on the month without those days) and paid at the training fee
@@ -182,6 +183,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   const same = groups.every((x) => x.from === groups[0]?.from && x.to === groups[0]?.to);
   const title = !groups.length ? '' : same ? `PERIODE ${periodTitle(groups[0].from, groups[0].to).toUpperCase()}` : 'PERIODE PER OUTLET (LIHAT BARIS OUTLET)';
   gput(g, 0, title, st(null, { b: true, left: true, noBorder: true }));
+  gput(g, TOT - 1, 'HARI PERIODE', st(null, { b: true, noBorder: true }));
   gput(g, TOT, 'MINIMAL MASUK', st(null, { b: true, noBorder: true }));
   gput(g + 1, TOT - 2, 'Tarif lembur per jam', st(null, { b: true, left: true, noBorder: true }));
   gput(g + 1, TOT, 0, st(C.yellow), null, RP);
@@ -194,8 +196,9 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
     gput(g, 4, `PERIODE ${periodTitle(from, to).toUpperCase()}`, st(null, { b: true, left: true, noBorder: true }));
     const nDays = dayList(from, to).length, minimal = minDays(nDays);
     gput(g, 13, `${nDays} hari · jatah OFF ${offAllowance(nDays)} (1 per minggu) · minimal masuk ${minimal} hari`, st(null, { left: true, noBorder: true }));
+    gput(g, TOT - 1, nDays, st(null, { b: true }));
     gput(g, TOT, minimal, st(null, { b: true }));
-    const wd = `$${col(TOT)}$${g + 1}`;
+    const nd = `$${col(TOT - 1)}$${g + 1}`;
     g++;
     head.forEach((h, i) => gput(g, i, h, st(C.orange, { b: true, wrap: true })));
     g += 2;
@@ -225,19 +228,20 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 12, otH * (pp.overtime_rate || 0), st(null), `${A(cT + 1, ar)}*${pp.overtime_rate || rate}`, RP);
       gput(g, 13, pp.transport || 0, st(C.yellow), null, RP);
       gput(g, 14, v(cT + 2), st(null), A(cT + 2, ar));
-      // Pro-rata: days ON up to the minimum earn gaji pokok / minimal each; OFF days are part of the full gaji.
-      // Harian: every day ON is paid at the day rate (typed in GAJI 1 HARI), nothing extra.
+      // Bulanan: every day ON or OFF earns gaji 1 hari; A and izin earn nothing (a full month = gaji pokok).
+      // Harian: every day ON is paid at the day rate, nothing extra.
       // Training days (W) are ON but not counted here; they are paid at the fee (X) instead.
-      const masuk = v(cT + 7), paid = masuk - tr, counted = harian ? paid : Math.min(paid, minimal), extra = harian ? 0 : Math.max(0, paid - minimal);
-      gput(g, 15, counted, st(null), harian ? `K${R}-W${R}` : `MIN(K${R}-W${R},${wd})`);
+      const masuk = v(cT + 7), off = v(cT + 4), paid = masuk - tr;
+      const counted = harian ? paid : Math.min(paid + off, nDays), extra = harian ? 0 : Math.max(0, paid - minimal);
+      gput(g, 15, counted, st(null), harian ? `K${R}-W${R}` : `MIN(K${R}-W${R}+L${R},${nd})`);
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
       const fee = pp.training_fee ?? TRAINING_FEE;
-      const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : minimal ? (pp.base_salary || 0) / minimal : 0;
+      const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : nDays ? (pp.base_salary || 0) / nDays : 0;
       // Whole rupiah (audit, 1 Dec 2026): the formula rounds too, so Excel, the phone preview and the sums agree.
       const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
       gput(g, 18, meal, st(null), `G${R}*(K${R}-W${R})`, RP);
       if (fixedDay) gput(g, 19, perDay, st(C.yellow), null, RP);
-      else gput(g, 19, perDay, st(null), `IF(${wd}=0,0,F${R}/${wd})`, RP);
+      else gput(g, 19, perDay, st(null), `IF(${nd}=0,0,F${R}/${nd})`, RP);
       gput(g, 20, extra, st(null), harian ? null : A(cT + 3, ar));
       gput(g, 21, harian ? 0 : pp.extra_day_rate || 0, st(harian ? null : C.yellow), null, RP);
       gput(g, 22, tr, st(null));
@@ -255,7 +259,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   g++;
   gput(g, 0, `Gaji pokok, staff meal, transportasi, tarif lembur dan tarif hari lebih diambil dari Profil staf > Gaji (diisi pemilik). Kolom kuning bisa diubah di file ini; bonus dan kasbon diisi sendiri. Lembur = jam lembur yang disetujui x tarif (tarif staf, atau ${col(TOT)}2 bila kosong).`, st(null, { left: true, noBorder: true, sz: 9 }));
   g++;
-  gput(g, 0, 'Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu). Gaji pokok penuh bila masuk minimal; di bawahnya dibayar per hari masuk (gaji pokok : minimal). Hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Izin tidak dihitung masuk. Gaji harian (part-time): gaji 1 hari (gaji pokok : minimal masuk bulan itu) x semua hari masuk + lembur, tanpa batas minimal. Hari training tercatat ON tetapi tidak dihitung di gaji pokok; dibayar fee training per hari.', st(null, { left: true, noBorder: true, sz: 9 }));
+  gput(g, 0, 'Gaji 1 hari = gaji pokok : jumlah hari periode. Hari ON dan OFF dibayar; ALPHA dan izin tidak dibayar (masuk dihitung = MASUK - training + OFF). Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu); hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Gaji harian (part-time): gaji 1 hari x hari masuk saja + lembur, tanpa batas minimal. Hari training tercatat ON tetapi tidak dihitung di gaji pokok; dibayar fee training per hari.', st(null, { left: true, noBorder: true, sz: 9 }));
   gs['!ref'] = `A1:${col(TOT)}${g + 1}`;
   gs['!merges'] = gm;
   gs['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 11 }, { wch: 9 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 8 }, { wch: 6 },
