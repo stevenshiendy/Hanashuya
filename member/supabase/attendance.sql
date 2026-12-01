@@ -342,8 +342,9 @@ as $$ select date '2026-11-15' $$;
 --        pulang_awal, pulang_lewat (10 to 59 minutes after the end), lembur, di_luar_jadwal,
 --        sedang_bekerja, sedang_istirahat, hadir_sebelum_pos (scheduled day before the POS start),
 --        pulang_otomatis (no Pulang scan by 23:59: closed at the shift's end, see below).
--- Rounding to the shift (Glenn, 30 Nov 2026), for one session in a scheduled block: Masuk before
--- the start or within att_late_minutes after it counts from the start; Pulang from the end until
+-- Rounding to the shift (Glenn, 30 Nov 2026), for one session in a scheduled block: Masuk up to 60
+-- minutes before the start or within att_late_minutes after it counts from the start (earlier
+-- than that, the real time); Pulang from the end until
 -- att_overtime_after minutes after it counts to the end; a scanned break up to its limit (+5)
 -- counts as the full break. So an on-time day is exactly the quota. A late Masuk, an early Pulang
 -- or a longer break use the real time (less than the quota); staying att_overtime_after or more
@@ -464,7 +465,10 @@ begin
       end if;
       -- Rounding to the shift (see the note above the function).
       if r.bi is not null and r.n = 1 and pulang is not null then
-        cin := case when r.s_in <= r.bs + make_interval(mins => st.att_late_minutes) then r.bs else r.s_in end;
+        -- Only an arrival up to 60 minutes early rounds to the start (audit, 1 Dec 2026): someone in
+        -- hours before the start is working another shift, so the real time counts.
+        cin := case when r.s_in >= r.bs - interval '60 minutes' and r.s_in <= r.bs + make_interval(mins => st.att_late_minutes)
+                    then r.bs else r.s_in end;
         cout := case when pulang >= r.be and pulang < r.be + make_interval(mins => st.att_overtime_after) then r.be else pulang end;
         cb := case when break_min > 0 and break_min <= r.break_minutes + 5 then r.break_minutes else break_min end;
         worked_min := greatest(floor(extract(epoch from (cout - cin)) / 60)::int - cb, 0);

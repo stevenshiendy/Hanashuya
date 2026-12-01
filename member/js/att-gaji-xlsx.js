@@ -233,15 +233,16 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
       const fee = pp.training_fee ?? TRAINING_FEE;
       const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : minimal ? (pp.base_salary || 0) / minimal : 0;
+      // Whole rupiah (audit, 1 Dec 2026): the formula rounds too, so Excel, the phone preview and the sums agree.
       const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
       gput(g, 18, meal, st(null), `G${R}*(K${R}-W${R})`, RP);
       if (fixedDay) gput(g, 19, perDay, st(C.yellow), null, RP);
-      else gput(g, 19, Math.round(perDay), st(null), `IF(${wd}=0,0,F${R}/${wd})`, RP);
+      else gput(g, 19, perDay, st(null), `IF(${wd}=0,0,F${R}/${wd})`, RP);
       gput(g, 20, extra, st(null), harian ? null : A(cT + 3, ar));
       gput(g, 21, harian ? 0 : pp.extra_day_rate || 0, st(harian ? null : C.yellow), null, RP);
       gput(g, 22, tr, st(null));
       gput(g, 23, fee, st(C.yellow), null, RP);
-      gput(g, TOT, total, st(null, { b: true }), `T${R}*P${R}+U${R}*V${R}+W${R}*X${R}-R${R}+Q${R}+S${R}+N${R}+M${R}`, RP);
+      gput(g, TOT, total, st(null, { b: true }), `ROUND(T${R}*P${R}+U${R}*V${R}+W${R}*X${R}-R${R}+Q${R}+S${R}+N${R}+M${R},0)`, RP);
       sums.push(total);
       g++;
     });
