@@ -69,6 +69,12 @@ const isHarian = (p, pp) => (pp?.pay_basis || p.pay_basis) === 'harian';
 const inTraining = (p, d) => !!(p.training_start && p.training_end && d >= p.training_start && d <= p.training_end);
 const TRAINING_FEE = 50000;
 
+// Potongan telat (Glenn, 25 Dec 2026): Rp500 for every late minute, counted from the shift's start
+// (late_min: only a Masuk more than att_late_minutes after the start is late, then in full). Applies to
+// everyone from the December 2026 payroll, so earlier files keep their totals when downloaded again.
+export const LATE_CUT = 500;
+const LATE_CUT_FROM = '2026-12-01'; // periods that end on or after this date
+
 const col = (n) => { let s = ''; n += 1; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 // Every row gets an explicit height (26 Nov 2026): without one, the iPhone and Mac preview
 // (Quick Look, opening the file from WhatsApp) guessed a giant first row and showed a blank page.
@@ -105,7 +111,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   const byId = Object.fromEntries(staff.map((s) => [s.id, s]));
   const groups = groupList.filter((g) => g.people.length);
   const people = groups.flatMap((g) => g.people);
-  const totalCols = ['link foto SKD', 'LEMBUR hari/JAM', 'TELAT', 'OFF LEMBUR', 'OFF', 'IZIN SAKIT', 'A', 'ON'];
+  const totalCols = ['link foto SKD', 'LEMBUR hari/JAM', 'TELAT (menit)', 'OFF LEMBUR', 'OFF', 'IZIN SAKIT', 'A', 'ON'];
   const c0 = 2; // first day column
   let maxDays = 0;
   const ws = {}, merges = [];
@@ -147,7 +153,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       const count = (m) => marks.filter((x) => x === m).length;
       put(r, cT, '', st(null));
       put(r, cT + 1, jam(p.overtime_approved_min), st(null));
-      put(r, cT + 2, p.late_count || 0, st(null));
+      put(r, cT + 2, p.late_min || 0, st(null)); // total minutes, not times (Glenn, 25 Dec 2026)
       const minimal = minDays(days.length);
       if (isHarian(p, pay[p.id])) put(r, cT + 3, 0, st(null));
       else put(r, cT + 3, Math.max(0, count('ON') - tr - minimal), st(null), `MAX(0,COUNTIF(${span},"ON")-${tr ? `${tr}-` : ''}${minimal})`);
@@ -163,7 +169,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   if (!people.length) put(0, 1, 'Belum ada akun staf.', st(null, { left: true, noBorder: true }));
   ws['!ref'] = `A1:${col(c0 + maxDays + totalCols.length - 1)}${Math.max(r, 1)}`;
   ws['!merges'] = merges;
-  ws['!cols'] = [{ wch: 5 }, { wch: 24 }, ...Array.from({ length: maxDays }, () => ({ wch: 5.5 })), { wch: 9 }, { wch: 10 }, { wch: 7 }, { wch: 9 }, { wch: 6 }, { wch: 7 }, { wch: 5 }, { wch: 6 }];
+  ws['!cols'] = [{ wch: 5 }, { wch: 24 }, ...Array.from({ length: maxDays }, () => ({ wch: 5.5 })), { wch: 9 }, { wch: 10 }, { wch: 9 }, { wch: 9 }, { wch: 6 }, { wch: 7 }, { wch: 5 }, { wch: 6 }];
 
   // Gaji sheet, same columns as the uploaded file.
   const gs = {}, gm = [];
@@ -175,8 +181,8 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   };
   const RP = '#,##0';
   const head = ['No.', 'Nama', 'Join Date', 'Jabatan', 'No Rekening', 'Gaji Pokok ', 'Staff Meal', 'ALPHA', 'IZIN', 'SAKIT', 'MASUK', 'OFF',
-    'LEMBUR', 'transportasi tambahan', 'TELAT', 'Masuk dihitung', 'Bonus Omset Bln Lalu', 'Kasbon', 'TUNJANGAN MAKAN STAF', 'GAJI 1 HARI',
-    'Hari lebih', 'Tarif hari lebih', 'Training (hari)', 'Fee training per hari', 'Total Yang Diterima sebenarnya'];
+    'LEMBUR', 'transportasi tambahan', 'TELAT (menit)', 'Masuk dihitung', 'Bonus Omset Bln Lalu', 'Kasbon', 'TUNJANGAN MAKAN STAF', 'GAJI 1 HARI',
+    'Hari lebih', 'Tarif hari lebih', 'Training (hari)', 'Fee training per hari', `Potongan telat (Rp${LATE_CUT}/menit)`, 'Total Yang Diterima sebenarnya'];
   const TOT = head.length - 1; // the Total column; the period's minimal masuk and the lembur rate sit above it
   const A = (c, row) => `Absensi!${col(c)}${row}`;
   let g = 0;
@@ -237,8 +243,9 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
       const fee = pp.training_fee ?? TRAINING_FEE;
       const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : nDays ? (pp.base_salary || 0) / nDays : 0;
+      const cutRate = to >= LATE_CUT_FROM ? LATE_CUT : 0, cut = v(cT + 2) * cutRate;
       // Whole rupiah (audit, 1 Dec 2026): the formula rounds too, so Excel, the phone preview and the sums agree.
-      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
+      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0) - cut);
       gput(g, 18, meal, st(null), `G${R}*(K${R}-W${R})`, RP);
       if (fixedDay) gput(g, 19, perDay, st(C.yellow), null, RP);
       else gput(g, 19, perDay, st(null), `IF(${nd}=0,0,F${R}/${nd})`, RP);
@@ -246,7 +253,8 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 21, harian ? 0 : pp.extra_day_rate || 0, st(harian ? null : C.yellow), null, RP);
       gput(g, 22, tr, st(null));
       gput(g, 23, fee, st(C.yellow), null, RP);
-      gput(g, TOT, total, st(null, { b: true }), `ROUND(T${R}*P${R}+U${R}*V${R}+W${R}*X${R}-R${R}+Q${R}+S${R}+N${R}+M${R},0)`, RP);
+      gput(g, 24, cut, st(null), `O${R}*${cutRate}`, RP);
+      gput(g, TOT, total, st(null, { b: true }), `ROUND(T${R}*P${R}+U${R}*V${R}+W${R}*X${R}-R${R}+Q${R}+S${R}+N${R}+M${R}-Y${R},0)`, RP);
       sums.push(total);
       g++;
     });
@@ -259,11 +267,11 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   g++;
   gput(g, 0, `Gaji pokok, staff meal, transportasi, tarif lembur dan tarif hari lebih diambil dari Profil staf > Gaji (diisi pemilik). Kolom kuning bisa diubah di file ini; bonus dan kasbon diisi sendiri. Lembur = jam lembur yang disetujui x tarif (tarif staf, atau ${col(TOT)}2 bila kosong).`, st(null, { left: true, noBorder: true, sz: 9 }));
   g++;
-  gput(g, 0, 'Gaji 1 hari = gaji pokok : jumlah hari periode. Hari ON dan OFF dibayar; ALPHA dan izin tidak dibayar (masuk dihitung = MASUK - training + OFF). Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu); hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Gaji harian (part-time): gaji 1 hari x hari masuk saja + lembur, tanpa batas minimal. Hari training tercatat ON tetapi tidak dihitung di gaji pokok; dibayar fee training per hari.', st(null, { left: true, noBorder: true, sz: 9 }));
+  gput(g, 0, 'Gaji 1 hari = gaji pokok : jumlah hari periode. Hari ON dan OFF dibayar; ALPHA dan izin tidak dibayar (masuk dihitung = MASUK - training + OFF). Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu); hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Gaji harian (part-time): gaji 1 hari x hari masuk saja + lembur, tanpa batas minimal. Hari training tercatat ON tetapi tidak dihitung di gaji pokok; dibayar fee training per hari. Potongan telat = total menit telat x Rp500, dihitung dari jam mulai shift (telat bila masuk lebih dari 10 menit setelahnya), mulai gaji Desember 2026.', st(null, { left: true, noBorder: true, sz: 9 }));
   gs['!ref'] = `A1:${col(TOT)}${g + 1}`;
   gs['!merges'] = gm;
   gs['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 11 }, { wch: 9 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 8 }, { wch: 6 },
-    { wch: 11 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 12 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 8 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 16 }];
+    { wch: 11 }, { wch: 12 }, { wch: 9 }, { wch: 8 }, { wch: 12 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 8 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 13 }, { wch: 16 }];
 
   const quota = quotaSheet(groups, today, scans);
   [ws, gs, quota].forEach(setRowHeights);
