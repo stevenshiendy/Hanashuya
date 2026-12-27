@@ -227,7 +227,7 @@ function waButton(root) {
 // Item groups for the long tables (Glenn, 14 Nov 2026: choux first, packaging below).
 // Sakusaku (27 Nov 2026): the reject shells and the packs have their own group.
 const GROUPS = [['choux', 'Choux'], ['sakusaku', 'Sakusaku'], ['isian', 'Isian'], ['kemasan', 'Kemasan dan lainnya']];
-const groupOf = (i) => (i.closes_at_zero ? 'choux' : i.afkir_of || i.code === 'sakusaku' ? 'sakusaku'
+const groupOf = (i) => (i.closes_at_zero ? 'choux' : i.afkir_of || /^sakusaku/.test(i.code || '') ? 'sakusaku'
   : /^(g|kg|ml|l)$/i.test(i.unit || '') ? 'isian' : 'kemasan');
 const grouped = (items) => GROUPS.map(([k, l]) => [l, items.filter((i) => groupOf(i) === k)]).filter(([, list]) => list.length);
 const isOwnKitchen = (list, id) => (list || []).some((x) => String(x.id) === String(id) && x.name.trim().toLowerCase() === 'hanashuya');
