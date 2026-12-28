@@ -1233,7 +1233,7 @@ async function profilePart(p, opts) {
         ${num('ot', 'Tarif lembur per jam', x.overtime_rate)}
         <div class="row"><label class="field"><span>Training mulai</span><input type="date" name="trs" value="${esc(x.training_start || '')}"></label>
           <label class="field"><span>Training selesai</span><input type="date" name="tre" value="${esc(x.training_end || '')}"></label></div>
-        ${num('trfee', 'Fee training per hari', x.training_fee ?? 50000, 'hari training tercatat ON, tidak dihitung di gaji pokok, dibayar fee ini')}
+        <p class="muted small">Hari training tercatat ON dan dibayar seperti hari masuk biasa.</p>
         ${num('extra', 'Tarif per hari lebih', x.extra_day_rate, 'bulanan: tiap hari masuk di atas minimal')}
         <label class="field"><span>Tanggal mulai kerja</span><input type="date" name="join" value="${esc(x.join_date || '')}"></label>
         <label class="field"><span>Jabatan <span class="hint">kosong = Staff</span></span><input type="text" name="title" maxlength="40" value="${esc(x.job_title || '')}"></label>
@@ -1245,7 +1245,7 @@ async function profilePart(p, opts) {
         const basis = f.elements.basis.value;
         const trs = f.elements.trs.value || null, tre = f.elements.tre.value || null;
         if (!trs !== !tre) throw new Error('Isi tanggal mulai dan selesai training, atau kosongkan keduanya.');
-        const training = { p_training_start: trs, p_training_end: tre, p_training_fee: n('trfee'), p_training_clear: !trs && !!x.training_start };
+        const training = { p_training_start: trs, p_training_end: tre, p_training_clear: !trs && !!x.training_start };
         try { await rpc('owner_set_pay', { ...args, p_extra_day: n('extra'), p_basis: basis, p_day_rate: n('day'), ...training }); }
         catch (err) {
           // A database without gaji-minimal.sql yet: save the rest, then say the new fields need the update.

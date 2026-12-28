@@ -59,15 +59,18 @@ export const minDays = (nDays) => nDays - offAllowance(nDays);
 const isHarian = (p, pp) => (pp?.pay_basis || p.pay_basis) === 'harian';
 // Gaji 1 hari (Glenn, 1 Dec 2026, replacing "gaji pokok : minimal masuk"): gaji pokok / every day of
 // the period (Nov 30 days: 2.500.000 / 30 = 83.333). Bulanan: OFF days are paid, A (and izin) is not,
-// so masuk dihitung = ON - training + OFF. Harian: days ON only. Without a gaji pokok, harian uses the
+// so masuk dihitung = ON + OFF. Harian: days ON only. Without a gaji pokok, harian uses the
 // fixed Gaji per hari (att_pay.day_rate). Minimal masuk still sets where hari lebih starts.
 
-// Masa training (Glenn, 1 Dec 2026): every day in the person's training dates is ON, but unpaid in
-// the gaji (gaji pokok is pro-rata on the month without those days) and paid at the training fee
-// (att_pay.training_fee, default 50.000) per day instead. Dates come from att_recap_range, so the
-// staff copy marks them too.
+// Masa training: every day in the person's training dates is ON, also with no scans. The training fee
+// is gone (Glenn, 28 Dec 2026): those days are paid like any other day ON. Dates come from
+// att_recap_range, so the staff copy marks them too.
 const inTraining = (p, d) => !!(p.training_start && p.training_end && d >= p.training_start && d <= p.training_end);
-const TRAINING_FEE = 50000;
+
+// Potongan telat (Glenn, 28 Dec 2026): Rp500 for every late minute. The minutes are late_min from
+// _att_day: a Masuk up to att_late_minutes (10) late is not telat; past that every minute from the
+// shift start counts. Periods that ended before December 2026 are already paid, so they get no cut.
+const LATE_CUT = 500, LATE_CUT_FROM = '2026-12-01';
 
 const col = (n) => { let s = ''; n += 1; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 // Every row gets an explicit height (26 Nov 2026): without one, the iPhone and Mac preview
@@ -105,7 +108,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   const byId = Object.fromEntries(staff.map((s) => [s.id, s]));
   const groups = groupList.filter((g) => g.people.length);
   const people = groups.flatMap((g) => g.people);
-  const totalCols = ['link foto SKD', 'LEMBUR hari/JAM', 'TELAT', 'OFF LEMBUR', 'OFF', 'IZIN SAKIT', 'A', 'ON'];
+  const totalCols = ['link foto SKD', 'LEMBUR hari/JAM', 'TELAT', 'TELAT (menit)', 'OFF LEMBUR', 'OFF', 'IZIN SAKIT', 'A', 'ON'];
   const c0 = 2; // first day column
   let maxDays = 0;
   const ws = {}, merges = [];
@@ -130,10 +133,10 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       const w = new Date(d + 'T00:00:00Z').getUTCDay();
       put(r + 1, c0 + i, DOW[w], st(w === 0 || w === 6 ? C.red : C.orange, { b: true }));
     });
-    const headFill = [null, null, null, null, [C.red, C.white], [C.yellow], [C.magenta, C.white], [C.green]];
+    const headFill = [null, null, null, null, null, [C.red, C.white], [C.yellow], [C.magenta, C.white], [C.green]];
     totalCols.forEach((h, i) => {
       const [fill, color] = headFill[i] || [];
-      put(r, cT + i, h, st(fill, { b: true, sz: i >= 4 ? 8 : 11, color, wrap: true }));
+      put(r, cT + i, h, st(fill, { b: true, sz: i >= 5 ? 8 : 11, color, wrap: true }));
       put(r + 1, cT + i, '', st(fill));
       merges.push({ s: { r, c: cT + i }, e: { r: r + 1, c: cT + i } });
     });
@@ -141,21 +144,21 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
     list.forEach((p, n) => {
       put(r, 0, n + 1, st(null)); put(r, 1, p.full_name || p.name, st(null, { left: true }));
       const marks = days.map((d) => (inTraining(p, d) && d <= today ? 'ON' : dayMark((p.days || []).filter((x) => x.date === d), d, today)));
-      const tr = days.filter((d) => inTraining(p, d) && d <= today).length;
       marks.forEach((m, i) => put(r, c0 + i, m, MARK_STYLE[m]));
       const span = `${col(c0)}${r + 1}:${col(cT - 1)}${r + 1}`;
       const count = (m) => marks.filter((x) => x === m).length;
       put(r, cT, '', st(null));
       put(r, cT + 1, jam(p.overtime_approved_min), st(null));
       put(r, cT + 2, p.late_count || 0, st(null));
+      put(r, cT + 3, p.late_min || 0, st(null));
       const minimal = minDays(days.length);
-      if (isHarian(p, pay[p.id])) put(r, cT + 3, 0, st(null));
-      else put(r, cT + 3, Math.max(0, count('ON') - tr - minimal), st(null), `MAX(0,COUNTIF(${span},"ON")-${tr ? `${tr}-` : ''}${minimal})`);
-      put(r, cT + 4, count('OFF'), st(null, { b: true }), `COUNTIF(${span},"OFF")`);
-      put(r, cT + 5, count('IZIN'), st(null, { b: true }), `COUNTIF(${span},"IZIN")`);
-      put(r, cT + 6, count('A'), st(null, { b: true }), `COUNTIF(${span},"A")`);
-      put(r, cT + 7, count('ON'), st(C.green, { b: true }), `COUNTIF(${span},"ON")`);
-      ref[p.id] = { row: r + 1, cT, tr };
+      if (isHarian(p, pay[p.id])) put(r, cT + 4, 0, st(null));
+      else put(r, cT + 4, Math.max(0, count('ON') - minimal), st(null), `MAX(0,COUNTIF(${span},"ON")-${minimal})`);
+      put(r, cT + 5, count('OFF'), st(null, { b: true }), `COUNTIF(${span},"OFF")`);
+      put(r, cT + 6, count('IZIN'), st(null, { b: true }), `COUNTIF(${span},"IZIN")`);
+      put(r, cT + 7, count('A'), st(null, { b: true }), `COUNTIF(${span},"A")`);
+      put(r, cT + 8, count('ON'), st(C.green, { b: true }), `COUNTIF(${span},"ON")`);
+      ref[p.id] = { row: r + 1, cT };
       r++;
     });
     r += 2;
@@ -163,7 +166,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   if (!people.length) put(0, 1, 'Belum ada akun staf.', st(null, { left: true, noBorder: true }));
   ws['!ref'] = `A1:${col(c0 + maxDays + totalCols.length - 1)}${Math.max(r, 1)}`;
   ws['!merges'] = merges;
-  ws['!cols'] = [{ wch: 5 }, { wch: 24 }, ...Array.from({ length: maxDays }, () => ({ wch: 5.5 })), { wch: 9 }, { wch: 10 }, { wch: 7 }, { wch: 9 }, { wch: 6 }, { wch: 7 }, { wch: 5 }, { wch: 6 }];
+  ws['!cols'] = [{ wch: 5 }, { wch: 24 }, ...Array.from({ length: maxDays }, () => ({ wch: 5.5 })), { wch: 9 }, { wch: 10 }, { wch: 7 }, { wch: 9 }, { wch: 9 }, { wch: 6 }, { wch: 7 }, { wch: 5 }, { wch: 6 }];
 
   // Gaji sheet, same columns as the uploaded file.
   const gs = {}, gm = [];
@@ -176,7 +179,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   const RP = '#,##0';
   const head = ['No.', 'Nama', 'Join Date', 'Jabatan', 'No Rekening', 'Gaji Pokok ', 'Staff Meal', 'ALPHA', 'IZIN', 'SAKIT', 'MASUK', 'OFF',
     'LEMBUR', 'transportasi tambahan', 'TELAT', 'Masuk dihitung', 'Bonus Omset Bln Lalu', 'Kasbon', 'TUNJANGAN MAKAN STAF', 'GAJI 1 HARI',
-    'Hari lebih', 'Tarif hari lebih', 'Training (hari)', 'Fee training per hari', 'Total Yang Diterima sebenarnya'];
+    'Hari lebih', 'Tarif hari lebih', 'Telat (menit)', 'Potongan telat', 'Total Yang Diterima sebenarnya'];
   const TOT = head.length - 1; // the Total column; the period's minimal masuk and the lembur rate sit above it
   const A = (c, row) => `Absensi!${col(c)}${row}`;
   let g = 0;
@@ -187,7 +190,9 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   gput(g, TOT, 'MINIMAL MASUK', st(null, { b: true, noBorder: true }));
   gput(g + 1, TOT - 2, 'Tarif lembur per jam', st(null, { b: true, left: true, noBorder: true }));
   gput(g + 1, TOT, 0, st(C.yellow), null, RP);
-  const rate = `$${col(TOT)}$2`;
+  gput(g + 2, TOT - 2, 'Potongan telat per menit', st(null, { b: true, left: true, noBorder: true }));
+  gput(g + 2, TOT, LATE_CUT, st(C.yellow), null, RP);
+  const rate = `$${col(TOT)}$2`, cutRate = `$${col(TOT)}$3`;
   g += 2;
   const totals = []; let grand = 0;
   for (const { employer: emp, from, to, people: list } of groups) {
@@ -204,7 +209,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
     g += 2;
     const top = g + 1, sums = [];
     list.forEach((p, n) => {
-      const s = byId[p.id] || p, { row: ar, cT, tr } = ref[p.id], R = g + 1;
+      const s = byId[p.id] || p, { row: ar, cT } = ref[p.id], R = g + 1;
       // Rekening from Profil staf (att_profiles), the recap's copy as a fallback; written as text
       // so leading zeros stay. Empty profiles say so instead of leaving a blank cell.
       const bank = s.bank_name || p.bank_name, no = s.bank_account || p.bank_account;
@@ -218,11 +223,11 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       const fixedDay = harian && !pp.base_salary; // harian on a fixed Gaji per hari, no gaji pokok
       gput(g, 5, fixedDay ? 0 : pp.base_salary || 0, st(fixedDay ? null : C.yellow), null, RP); gput(g, 6, pp.meal_per_day || 0, st(C.yellow), null, RP);
       const v = (c) => ws[`${col(c)}${ar}`]?.v || 0;
-      gput(g, 7, v(cT + 6), st(null), A(cT + 6, ar));
-      gput(g, 8, v(cT + 5), st(null), A(cT + 5, ar));
+      gput(g, 7, v(cT + 7), st(null), A(cT + 7, ar));
+      gput(g, 8, v(cT + 6), st(null), A(cT + 6, ar));
       gput(g, 9, 0, st(null));
-      gput(g, 10, v(cT + 7), st(null), A(cT + 7, ar));
-      gput(g, 11, v(cT + 4), st(null), A(cT + 4, ar));
+      gput(g, 10, v(cT + 8), st(null), A(cT + 8, ar));
+      gput(g, 11, v(cT + 5), st(null), A(cT + 5, ar));
       // Lembur: approved hours x the person's own rate, or the default rate in U2.
       const otH = ws[`${col(cT + 1)}${ar}`]?.v || 0;
       gput(g, 12, otH * (pp.overtime_rate || 0), st(null), `${A(cT + 1, ar)}*${pp.overtime_rate || rate}`, RP);
@@ -230,23 +235,22 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 14, v(cT + 2), st(null), A(cT + 2, ar));
       // Bulanan: every day ON or OFF earns gaji 1 hari; A and izin earn nothing (a full month = gaji pokok).
       // Harian: every day ON is paid at the day rate, nothing extra.
-      // Training days (W) are ON but not counted here; they are paid at the fee (X) instead.
-      const masuk = v(cT + 7), off = v(cT + 4), paid = masuk - tr;
+      const paid = v(cT + 8), off = v(cT + 5);
       const counted = harian ? paid : Math.min(paid + off, nDays), extra = harian ? 0 : Math.max(0, paid - minimal);
-      gput(g, 15, counted, st(null), harian ? `K${R}-W${R}` : `MIN(K${R}-W${R}+L${R},${nd})`);
+      gput(g, 15, counted, st(null), harian ? `K${R}` : `MIN(K${R}+L${R},${nd})`);
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
-      const fee = pp.training_fee ?? TRAINING_FEE;
+      const lateMin = v(cT + 3), cuts = to >= LATE_CUT_FROM, cut = cuts ? lateMin * LATE_CUT : 0;
       const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : nDays ? (pp.base_salary || 0) / nDays : 0;
       // Whole rupiah (audit, 1 Dec 2026): the formula rounds too, so Excel, the phone preview and the sums agree.
-      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
-      gput(g, 18, meal, st(null), `G${R}*(K${R}-W${R})`, RP);
+      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) - cut + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0));
+      gput(g, 18, meal, st(null), `G${R}*K${R}`, RP);
       if (fixedDay) gput(g, 19, perDay, st(C.yellow), null, RP);
       else gput(g, 19, perDay, st(null), `IF(${nd}=0,0,F${R}/${nd})`, RP);
-      gput(g, 20, extra, st(null), harian ? null : A(cT + 3, ar));
+      gput(g, 20, extra, st(null), harian ? null : A(cT + 4, ar));
       gput(g, 21, harian ? 0 : pp.extra_day_rate || 0, st(harian ? null : C.yellow), null, RP);
-      gput(g, 22, tr, st(null));
-      gput(g, 23, fee, st(C.yellow), null, RP);
-      gput(g, TOT, total, st(null, { b: true }), `ROUND(T${R}*P${R}+U${R}*V${R}+W${R}*X${R}-R${R}+Q${R}+S${R}+N${R}+M${R},0)`, RP);
+      gput(g, 22, lateMin, st(null), A(cT + 3, ar));
+      gput(g, 23, cut, st(null), cuts ? `W${R}*${cutRate}` : null, RP);
+      gput(g, TOT, total, st(null, { b: true }), `ROUND(T${R}*P${R}+U${R}*V${R}-X${R}-R${R}+Q${R}+S${R}+N${R}+M${R},0)`, RP);
       sums.push(total);
       g++;
     });
@@ -259,7 +263,7 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
   g++;
   gput(g, 0, `Gaji pokok, staff meal, transportasi, tarif lembur dan tarif hari lebih diambil dari Profil staf > Gaji (diisi pemilik). Kolom kuning bisa diubah di file ini; bonus dan kasbon diisi sendiri. Lembur = jam lembur yang disetujui x tarif (tarif staf, atau ${col(TOT)}2 bila kosong).`, st(null, { left: true, noBorder: true, sz: 9 }));
   g++;
-  gput(g, 0, 'Gaji 1 hari = gaji pokok : jumlah hari periode. Hari ON dan OFF dibayar; ALPHA dan izin tidak dibayar (masuk dihitung = MASUK - training + OFF). Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu); hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Gaji harian (part-time): gaji 1 hari x hari masuk saja + lembur, tanpa batas minimal. Hari training tercatat ON tetapi tidak dihitung di gaji pokok; dibayar fee training per hari.', st(null, { left: true, noBorder: true, sz: 9 }));
+  gput(g, 0, 'Gaji 1 hari = gaji pokok : jumlah hari periode. Hari ON dan OFF dibayar; ALPHA dan izin tidak dibayar (masuk dihitung = MASUK + OFF). Minimal masuk = hari periode dikurangi jatah OFF (1 per minggu); hari lebih = hari masuk di atas minimal, dibayar dengan tarif hari lebih. Gaji harian (part-time): gaji 1 hari x hari masuk saja + lembur, tanpa batas minimal. Potongan telat = menit telat x potongan per menit (kolom Total, baris 3); masuk sampai 10 menit setelah jadwal tidak dihitung telat.', st(null, { left: true, noBorder: true, sz: 9 }));
   gs['!ref'] = `A1:${col(TOT)}${g + 1}`;
   gs['!merges'] = gm;
   gs['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 11 }, { wch: 9 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 8 }, { wch: 6 },
