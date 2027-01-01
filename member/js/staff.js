@@ -86,7 +86,7 @@ const POS_CODE = { 3: 'DISKONSTAMP1', 7: 'DISKONSTAMP2' };
 const posStep = (slot) => POS_CODE[slot] ? `Masukkan kode ${POS_CODE[slot]} di VireoPOS` : 'Tukar poin di VireoPOS';
 // The VireoPOS code the cashier enters for each voucher.
 const VOUCHER_STEP = {
-  welcome: 'Masukkan kode NEWMEMBER50 di VireoPOS',
+  welcome: 'Tambahkan Signature 1 pcs ke pesanan, lalu pakai voucher ini di kasir',
   ulang_tahun: 'Masukkan kode BIRTHDAYGIFT di VireoPOS',
 };
 // Printed voucher codes carry their own VireoPOS code (pos_code, MANIS for the Papaya voucher).
@@ -393,7 +393,7 @@ function openJoinForm(raw) {
 
 function joinTab() {
   const url = signupUrl();
-  const message = `Halo Kak, ini link daftar member Hanashuya: ${url} Setelah daftar, tunjukkan QR kartu ke kasir untuk pakai diskon 50% untuk 1 produk.`;
+  const message = `Halo Kak, ini link daftar member Hanashuya: ${url} Setelah daftar, tunjukkan QR kartu ke kasir untuk ambil 1 Signature Choux gratis.`;
   const p = $('#p-join');
   p.innerHTML = `
   <section class="panel stack join-inner" aria-labelledby="join-title">

@@ -788,7 +788,8 @@ begin
       select * into v from public._vouchers(m) x where x.kind = pk and x.period = (promo->>'period')::int;
       if v.status is distinct from 'tersedia' then raise exception 'Voucher ini sudah dipakai atau sedang tidak berlaku.'; end if;
       lbl := v.label;
-      if pk = 'welcome' then rule := 'persen_satu'; val := 50;
+      if pk = 'welcome' and v.label = '1 Signature Choux gratis' then rule := 'gratis_produk'; val := 100; only_code := 'sig1';
+      elsif pk = 'welcome' then rule := 'persen_satu'; val := 50;
       elsif pk = 'ulang_tahun' then rule := 'gratis_produk'; val := 100; only_code := 'mini8';
       else
         rule := 'gratis_produk'; val := 100;
