@@ -83,7 +83,7 @@ as $$ select case when to_regclass('public.' || p_table) is null then false when
 create or replace function public._rep_promo_label(k text) returns text
 language sql immutable
 as $$ select case k when 'bogo' then 'BOGO Deals' when 'malam50' then 'Diskon 50% flash sale' when 'instruksi50' then 'Diskon 50% instruksi'
-  when 'tebus_murah' then 'Tebus Murah Rp1' when 'welcome' then 'Diskon member baru 50%' when 'ulang_tahun' then 'Hadiah ulang tahun'
+  when 'tebus_murah' then 'Tebus Murah Rp1' when 'welcome' then 'Hadiah member baru' when 'ulang_tahun' then 'Hadiah ulang tahun'
   when 'kode' then 'Voucher kertas' when 'stempel' then 'Hadiah stempel' when 'promo' then 'Promo POS' else coalesce(k, '') end $$;
 
 create or replace function public._rep_promo_sort(k text) returns int

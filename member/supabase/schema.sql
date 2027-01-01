@@ -501,7 +501,8 @@ as $$
 $$;
 
 -- Vouchers that come with the account rather than with stamps:
---   welcome      Diskon 50% untuk 1 produk, from the day the account is made until 30 days later.
+--   welcome      from the day the account is made until 30 days later: 1 Signature Choux gratis for
+--                members who join from 2 Jan 2027, Diskon 50% untuk 1 produk before that (Glenn, 1 Jan 2027).
 --   ulang_tahun  1 box Mini Choux isi 8, from 7 days before to 7 days after the birthday,
 --                once a year, for members who joined at least 30 days before that birthday
 --                (syarat dan ketentuan 7.2). Only the next birthday that qualifies is listed.
@@ -520,8 +521,9 @@ as $$
   t as (select public._local(now())::date as today),
   welcome as (
     select 'welcome'::text as kind, 0 as period, 'Hadiah member baru'::text as title,
-           'Diskon 50% untuk 1 produk'::text as label, me.joined as starts_on, me.joined + 30 as ends_on,
-           'NEWMEMBER50'::text as pos_code
+           (case when me.joined >= date '2027-01-02' then '1 Signature Choux gratis' else 'Diskon 50% untuk 1 produk' end)::text as label,
+           me.joined as starts_on, me.joined + 30 as ends_on,
+           (case when me.joined >= date '2027-01-02' then null else 'NEWMEMBER50' end)::text as pos_code
     from me where me.welcome_voucher),
   bday as (
     select 'ulang_tahun'::text as kind, y as period, 'Hadiah ulang tahun'::text as title,

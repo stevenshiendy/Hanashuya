@@ -87,24 +87,25 @@ async function start() {
     mountLogin(app, {
       stage: true,
       title: 'Kartu member Hanashuya',
-      lead: 'Daftar sekarang, langsung dapat diskon 50% untuk 1 produk. Lalu 1 stempel setiap belanja Rp50.000: stempel ke-3 diskon 10%, ke-7 diskon 20%, ke-10 satu produk gratis.',
+      lead: 'Daftar sekarang, langsung dapat 1 Signature Choux gratis. Lalu 1 stempel setiap belanja Rp50.000: stempel ke-3 diskon 10%, ke-7 diskon 20%, ke-10 satu produk gratis.',
       start: location.hash === '#daftar' || pendingCode() ? 'daftar' : 'masuk',
       onDone: () => { if (location.hash === '#daftar') history.replaceState(null, '', location.pathname); boot(); },
     });
     // Came from a voucher QR: the banner says what signing up gets them (Glenn, 11 Nov 2026). Only here,
-    // because a plain sign-up gets the 50% welcome voucher, not a free Signature.
+    // because a plain sign-up gets the welcome voucher (1 Signature Choux gratis from 2 Jan 2027).
     if (pendingCode()) $('.stage-inner')?.insertAdjacentHTML('afterbegin', `
       <div class="promo-banner" role="note">
         <img src="img/reward-free.webp" alt="" width="56" height="56">
         <div><strong>Setelah daftar, dapat 1 Signature choux gratis</strong>
         <span>Voucher <b class="num">${esc(prettyCode(pendingCode()))}</b> langsung masuk ke kartu member Anda. Tukar di booth dengan menyerahkan voucher kertasnya. Sudah punya akun? Pilih Masuk.</span></div>
       </div>`);
-    // Plain sign-up: the 50% welcome voucher, which _vouchers gives every new card (Glenn, 15 Nov 2026).
+    // Plain sign-up: the welcome voucher, which _vouchers gives every new card. From 2 Jan 2027 it is
+    // 1 Signature Choux gratis instead of Diskon 50% (Glenn, 1 Jan 2027).
     else $('.stage-inner')?.insertAdjacentHTML('afterbegin', `
       <div class="promo-banner" role="note">
         <img src="img/reward-free.webp" alt="" width="56" height="56">
-        <div><strong>Diskon 50% untuk belanja pertama</strong>
-        <span>Langsung masuk ke kartu member setelah daftar. Berlaku untuk 1 produk, 30 hari sejak daftar.</span></div>
+        <div><strong>1 Signature Choux gratis</strong>
+        <span>Langsung masuk ke kartu member setelah daftar, berlaku 30 hari.</span></div>
       </div>`);
     $('.sheet-paper > div')?.insertAdjacentHTML('beforeend',
       `<p class="help-line">Ada kendala? <a href="${esc(waLink('Halo Hanashuya, saya mau tanya soal kartu member: '))}" target="_blank" rel="noopener">Chat Hanashuya di WhatsApp</a></p>`);
