@@ -83,7 +83,7 @@ main.w-owner, .w-owner .bar-inner { max-width: calc(var(--measure-owner) + 2 * v
 .field .hint { font-size: var(--text-sm); color: var(--color-muted); font-weight: 400; }
 /* Required fields say "wajib" in bold; optional fields carry no hint (Glenn, 11 Nov 2026). */
 .field .hint.is-req { font-weight: 600; color: var(--color-ink); }
-input[type="text"], input[type="email"], input[type="password"], input[type="tel"], input[type="number"], input[type="time"], input[type="date"], input[type="search"], select, textarea {
+input[type="text"], input[type="email"], input[type="password"], input[type="tel"], input[type="number"], input[type="time"], input[type="date"], input[type="month"], input[type="search"], select, textarea {
   width: 100%; min-height: var(--control-h); padding: var(--space-xs) var(--space-sm); font-size: 16px; color: var(--color-ink);
   background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-line); border-radius: var(--radius-control);
   transition: border-color var(--dur-micro) var(--ease-out);

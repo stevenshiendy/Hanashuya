@@ -11,6 +11,7 @@ import { mountWaTemplates } from './owner-wa.js';
 import { mountMemberInsights } from './owner-member-insights.js';
 import { mountSamples } from './owner-samples.js';
 import { mountLaporan } from './owner-laporan.js';
+import { mountSlipGaji } from './slip-gaji.js';
 import { mountTransaksi } from './owner-transaksi.js';
 import { mountAkunting } from './owner-akunting.js';
 import { mountProduksi } from './owner-produksi.js';
@@ -45,7 +46,7 @@ const MENU = [
     ['t-boost', 'bonus-stempel', 'Bonus stempel'], ['t-wa', 'template-wa', 'Template WhatsApp'], ['t-join', 'qr-daftar', 'QR pendaftaran']]],
   // Per staf holds izin, rekap and profil for one person (Glenn, 12 Nov 2026); only these keep their own item.
   ['tim', 'team', 'Tim', [['t-staff', 'staf', 'Staf'], ['t-att', 'absensi', 'Presensi harian'], ['t-att-one', 'absen-staf', 'Per staf'],
-    ['t-att-ot', 'lembur', 'Lembur'], ['t-att-plan', 'jadwal', 'Jadwal'], ['t-att-gaji', 'rekap-bulanan', 'Rekap bulanan'], ['t-komisi', 'komisi', 'Komisi'],
+    ['t-att-ot', 'lembur', 'Lembur'], ['t-att-plan', 'jadwal', 'Jadwal'], ['t-att-gaji', 'rekap-bulanan', 'Rekap bulanan'], ['t-slip', 'slip-gaji', 'Slip gaji'], ['t-komisi', 'komisi', 'Komisi'],
     ['t-kmd', 'dashboard-komisi', 'Dashboard komisi']]],
   // Paket Acara (Glenn, 27 Nov 2026): bulk orders for events (the printed A4 document), invoices and website leads. Owner only.
   ['acara', 'doc', 'Paket Acara', [['t-pa-inv', 'paket-acara', 'Invoice'], ['t-pa-lead', 'peminat-acara', 'Peminat'],
@@ -183,6 +184,8 @@ async function boot() {
     staf: staff, absensi: () => mountOwnerAbsensi(P('p-att'), { part: 'hari' }),
     lembur: () => mountOwnerAbsensi(P('p-att-ot'), { part: 'lembur' }), 'absen-staf': () => mountOwnerAbsensi(P('p-att-one'), { part: 'staf' }),
     jadwal: () => mountOwnerAbsensi(P('p-att-plan'), { part: 'jadwal' }),
+    // Slip gaji (1 Jan 2027): owner only, because it shows salaries.
+    'slip-gaji': () => mountSlipGaji(P('p-slip'), { rpc }),
     'rekap-bulanan': () => mountOwnerAbsensi(P('p-att-gaji'), { part: 'gaji' }),
     'bonus-stempel': () => mountStampBoosts(P('p-boost'), { rpc }), 'template-wa': () => mountWaTemplates(P('p-wa'), { rpc }),
     komisi: () => mountCommission(P('p-komisi'), { rpc, owner: !READ_ONLY }),

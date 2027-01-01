@@ -75,13 +75,38 @@ const TRAINING_FEE = 50000;
 // 1 Dec 2026, so months already paid keep their totals. A late Glenn forgives is a koreksi on the
 // scan, which clears the flag.
 const LATE_FINE = { perMin: 500, maxDay: 50000, from: '2026-12-01' };
-export function lateFine(p, from, to) {
+// The cut days of one person: [{ date, min, fine }].
+export function lateDays(p, from, to) {
   const perDay = {};
   for (const x of p.days || []) {
     if (x.date < from || x.date > to || x.date < LATE_FINE.from || inTraining(p, x.date)) continue;
     if ((x.flags || []).includes('terlambat')) perDay[x.date] = (perDay[x.date] || 0) + (x.late_min || 0);
   }
-  return Object.values(perDay).reduce((a, m) => a + Math.min(m * LATE_FINE.perMin, LATE_FINE.maxDay), 0);
+  return Object.entries(perDay).sort().map(([date, min]) => ({ date, min, fine: Math.min(min * LATE_FINE.perMin, LATE_FINE.maxDay) }));
+}
+
+// One person's pay for a period, the single calculation behind the Gaji sheet and the slip gaji
+// (js/slip-gaji.js). p: a person from att_recap_range, pp: their owner_pay_list row.
+// Bulanan: every day ON or OFF earns gaji 1 hari; A and izin earn nothing (a full month = gaji pokok).
+// Harian: every day ON is paid at the day rate, nothing extra.
+// Training days are ON but not counted in the gaji pokok; they are paid at the fee instead.
+export function payFigures(p, pp = {}, { from, to, today }) {
+  const days = dayList(from, to), nDays = days.length, minimal = minDays(nDays);
+  const marks = days.map((d) => (inTraining(p, d) && d <= today ? 'ON' : dayMark((p.days || []).filter((x) => x.date === d), d, today)));
+  const count = (m) => marks.filter((x) => x === m).length;
+  const training = days.filter((d) => inTraining(p, d) && d <= today).length;
+  const on = count('ON'), off = count('OFF'), izin = count('IZIN'), alpha = count('A'), open = count('');
+  const harian = isHarian(p, pp), fixedDay = harian && !pp.base_salary; // harian on a fixed Gaji per hari, no gaji pokok
+  const paid = on - training;
+  const counted = harian ? paid : Math.min(paid + off, nDays), extra = harian ? 0 : Math.max(0, paid - minimal);
+  const perDay = fixedDay ? pp.day_rate || 0 : nDays ? (pp.base_salary || 0) / nDays : 0;
+  const fee = pp.training_fee ?? TRAINING_FEE, otHours = jam(p.overtime_approved_min);
+  const late = lateDays(p, from, to), fine = late.reduce((a, x) => a + x.fine, 0);
+  const meal = (pp.meal_per_day || 0) * paid, transport = pp.transport || 0, overtime = otHours * (pp.overtime_rate || 0);
+  const extraPay = extra * (pp.extra_day_rate || 0);
+  // Whole rupiah (audit, 1 Dec 2026): the sheet's formula rounds too, so Excel, the phone preview and the sums agree.
+  const total = Math.round(perDay * counted + extraPay + training * fee + meal + transport + overtime - fine);
+  return { nDays, on, off, izin, alpha, open, training, paid, counted, extra, extraPay, harian, fixedDay, perDay, fee, meal, transport, otHours, overtime, late, fine, total };
 }
 
 const col = (n) => { let s = ''; n += 1; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
@@ -229,8 +254,8 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 0, n + 1, st(null)); gput(g, 1, p.full_name || p.name, txt);
       gput(g, 2, pp.join_date ? pp.join_date.split('-').reverse().join('/') : '', txt);
       const harian = isHarian(p, pp);
+      const { counted, extra, fee, fine, meal, perDay, fixedDay, total } = payFigures(p, pp, { from, to, today });
       gput(g, 3, pp.job_title || (harian ? 'Part-time' : ROLE[p.role] || 'Staff'), txt); gput(g, 4, acct, txt);
-      const fixedDay = harian && !pp.base_salary; // harian on a fixed Gaji per hari, no gaji pokok
       gput(g, 5, fixedDay ? 0 : pp.base_salary || 0, st(fixedDay ? null : C.yellow), null, RP); gput(g, 6, pp.meal_per_day || 0, st(C.yellow), null, RP);
       const v = (c) => ws[`${col(c)}${ar}`]?.v || 0;
       gput(g, 7, v(cT + 6), st(null), A(cT + 6, ar));
@@ -243,18 +268,8 @@ export function buildGajiBook(X, { groups: groupList, staff = [], today, pay = {
       gput(g, 12, otH * (pp.overtime_rate || 0), st(null), `${A(cT + 1, ar)}*${pp.overtime_rate || rate}`, RP);
       gput(g, 13, pp.transport || 0, st(C.yellow), null, RP);
       gput(g, 14, v(cT + 2), st(null), A(cT + 2, ar));
-      // Bulanan: every day ON or OFF earns gaji 1 hari; A and izin earn nothing (a full month = gaji pokok).
-      // Harian: every day ON is paid at the day rate, nothing extra.
-      // Training days (W) are ON but not counted here; they are paid at the fee (X) instead.
-      const masuk = v(cT + 7), off = v(cT + 4), paid = masuk - tr;
-      const counted = harian ? paid : Math.min(paid + off, nDays), extra = harian ? 0 : Math.max(0, paid - minimal);
       gput(g, 15, counted, st(null), harian ? `K${R}-W${R}` : `MIN(K${R}-W${R}+L${R},${nd})`);
       gput(g, 16, 0, st(C.yellow), null, RP); gput(g, 17, 0, st(C.yellow), null, RP);
-      const fee = pp.training_fee ?? TRAINING_FEE;
-      const fine = lateFine(p, from, to);
-      const meal = (pp.meal_per_day || 0) * paid, perDay = fixedDay ? pp.day_rate || 0 : nDays ? (pp.base_salary || 0) / nDays : 0;
-      // Whole rupiah (audit, 1 Dec 2026): the formula rounds too, so Excel, the phone preview and the sums agree.
-      const total = Math.round(perDay * counted + extra * (pp.extra_day_rate || 0) + tr * fee + meal + (pp.transport || 0) + otH * (pp.overtime_rate || 0) - fine);
       gput(g, 18, meal, st(null), `G${R}*(K${R}-W${R})`, RP);
       if (fixedDay) gput(g, 19, perDay, st(C.yellow), null, RP);
       else gput(g, 19, perDay, st(null), `IF(${nd}=0,0,F${R}/${nd})`, RP);
