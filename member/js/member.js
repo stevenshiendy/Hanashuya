@@ -92,11 +92,12 @@ async function start() {
       onDone: () => { if (location.hash === '#daftar') history.replaceState(null, '', location.pathname); boot(); },
     });
     // Came from a voucher QR: the banner says what signing up gets them (Glenn, 11 Nov 2026). Only here,
-    // because a plain sign-up gets the welcome voucher (1 Signature Choux gratis from 2 Jan 2027).
+    // because a plain sign-up gets the welcome voucher. The banner doesn't name the gift, since codes
+    // now come from more than one batch (Papaya voucher, Pemenang Resolusi 2027; Glenn, 2 Jan 2027).
     if (pendingCode()) $('.stage-inner')?.insertAdjacentHTML('afterbegin', `
       <div class="promo-banner" role="note">
         <img src="img/reward-free.webp" alt="" width="56" height="56">
-        <div><strong>Setelah daftar, dapat 1 Signature choux gratis</strong>
+        <div><strong>Setelah daftar, voucher langsung masuk ke kartu</strong>
         <span>Voucher <b class="num">${esc(prettyCode(pendingCode()))}</b> langsung masuk ke kartu member Anda. Tukar di booth dengan menyerahkan voucher kertasnya. Sudah punya akun? Pilih Masuk.</span></div>
       </div>`);
     // Plain sign-up: the welcome voucher, which _vouchers gives every new card. From 2 Jan 2027 it is
