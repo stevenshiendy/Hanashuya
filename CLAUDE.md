@@ -1,6 +1,6 @@
 # Hanashuya site and member card
 
-Landing page and digital loyalty card for Hanashuya, a choux pastry booth at Papaya Fresh Gallery, Bandung (owner: Glenn, `stevenshiendy`). Copy on every page is Indonesian. The site addresses customers as "Kakak"; the member app uses "Anda" in forms, and the two legal pages use formal "Anda" and "Kami" with defined parties.
+Landing page and digital loyalty card for Hanashuya, a choux pastry booth at Papaya Fresh Gallery, Bandung (owner: Glenn, `stevenshiendy`). Copy on every page is Indonesian. The site addresses customers as "kakak" (see Voice below); the member app uses "Anda" in forms, and the two legal pages use formal "Anda" and "Kami" with defined parties.
 
 ## Working rules
 
@@ -20,7 +20,7 @@ Brand, voice and copy rules, Glenn's print house style, the design workflow and 
 - Colours: Real Red `#A30007` (accent, buttons), Frosting Cream `#FFFAEE` (paper), Altar Wine `#5D210C` (text), Akira Red `#E11A1A` (logo red), maroon `#7B0202` (card, dark bands), muted text `#7A4A38`, rules `#E4D3BB`. The member app keeps every colour and size in `member/css/tokens.css`.
 - Look: one idea per section, lots of cream or one flat red stage, the rose outline as the only ornament. No gradients, emoji, busy patterns, or idle or looping motion (motion only in response to a tap).
 - Photos: the red studio shots in `img/` (originals in `~/Documents/Hanashuya/Assets/EDITED 1` and `EDITED 2`; logos in `Assets/Branding Package`). Compress every image. `img-guard.js` blocks right-click and image download. `img/mini-dark.webp` stays in the Mini Choux section by Glenn's choice; don't use it anywhere new.
-- Voice: Indonesian, warm and short, customers are "Kak", never a comma before "Kak". Never "segar" or "promo terbatas". BOGO stays off the site.
+- Voice: Indonesian, warm and short, customers are "kak" or "kakak", lowercase except at the start of a sentence, never a comma before it. Don't keep ending lines with "kak"; leave it out when the sentence works without it (Glenn, 1 Jan 2027; applies to new copy, existing pages still use "Kak"). Never "segar" or "promo terbatas". BOGO stays off the site.
 - Process: Glenn picks from drafts first, desktop first and mobile after. Don't push copy changes before the pick.
 
 ## Layout
