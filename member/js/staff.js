@@ -91,7 +91,9 @@ const VOUCHER_STEP = {
 };
 // Printed voucher codes carry their own VireoPOS code (pos_code, MANIS for the Papaya voucher).
 // A paper voucher must be handed over at the booth: take it and match its code first.
-const voucherStep = (v) => v.kind === 'kode'
+const voucherStep = (v) => v.kind === 'kode' && !v.pos_code
+  ? 'Cocokkan kode voucher di kartu, lalu pakai voucher ini di kasir'
+  : v.kind === 'kode'
   ? `Terima voucher kertasnya dan cocokkan kodenya, lalu masukkan kode ${v.pos_code} di VireoPOS`
   : v.pos_code ? `Masukkan kode ${v.pos_code} di VireoPOS` : (VOUCHER_STEP[v.kind] || '');
 // A printed voucher's QR holds https://…/v/<code>; a typed code is 8 letters and numbers.
