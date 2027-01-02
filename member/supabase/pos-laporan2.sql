@@ -44,7 +44,7 @@ as $$ select case k when 'masuk' then 'Barang masuk' when 'penjualan' then 'Penj
 
 create or replace function public._lap2_promo_label(k text) returns text
 language sql immutable
-as $$ select case k when 'stempel' then 'Hadiah stempel' when 'welcome' then 'Hadiah member baru' when 'ulang_tahun' then 'Hadiah ulang tahun'
+as $$ select case k when 'stempel' then 'Hadiah stempel' when 'welcome' then 'Diskon member baru' when 'ulang_tahun' then 'Hadiah ulang tahun'
   when 'kode' then 'Voucher kertas' when 'tebus_murah' then 'Tebus Murah Rp1' when 'bogo' then 'BOGO Deals' when 'promo' then 'Promo POS'
   when 'malam50' then 'Diskon 50% flash sale' when 'instruksi50' then 'Diskon 50% instruksi' else coalesce(k, '') end $$;
 
