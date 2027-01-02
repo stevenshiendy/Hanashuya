@@ -36,10 +36,9 @@ as $$
   t as (select public._local(now())::date as today),
   welcome as (
     select 'welcome'::text as kind, 0 as period, 'Hadiah member baru'::text as title,
-           (case when me.joined >= date '2027-01-02' then '1 Signature Choux gratis' else 'Diskon 50% untuk 1 produk' end)::text as label,
-           me.joined as starts_on, me.joined + 30 as ends_on,
-           (case when me.joined >= date '2027-01-02' then null else 'NEWMEMBER50' end)::text as pos_code
-    from me where me.welcome_voucher),
+           'Diskon 50% untuk 1 produk'::text as label, me.joined as starts_on, me.joined + 30 as ends_on,
+           'NEWMEMBER50'::text as pos_code
+    from me where me.welcome_voucher and me.joined < date '2027-01-02'),
   bday as (
     select 'ulang_tahun'::text as kind, y as period, 'Hadiah ulang tahun'::text as title,
            '1 box Mini Choux isi 8 gratis'::text as label,
